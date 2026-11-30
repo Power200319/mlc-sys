@@ -612,7 +612,9 @@ def fill_merge_fields(
         subject_candidates.sort(key=lambda item: len(item[0]), reverse=True)
         group = "khmer"
         row_pattern = re.compile(rb"<w:tr\b[^>]*>.*?</w:tr>", re.DOTALL)
-        field_code = re.compile(rb"(MERGEFIELD\s+)(\"?)([^\"\\ ]+)")
+        # Stop at the XML tag boundary as well as whitespace; field codes are
+        # identifiers, and allowing '<' here consumed </w:instrText> in DOCX.
+        field_code = re.compile(rb"(MERGEFIELD\s+)(\"?)([A-Za-z0-9_]+)")
 
         def repair_row(row_match: re.Match[bytes]) -> bytes:
             nonlocal group
