@@ -21,6 +21,8 @@ import re
 import shutil
 import subprocess
 import tempfile
+import posixpath
+import xml.etree.ElementTree as ET
 from xml.sax.saxutils import escape
 
 from django.conf import settings
@@ -673,7 +675,64 @@ def fill_merge_fields(
             destination.writestr(info, content)
 
 
-def convert_word_reports_to_pdf(reports_dir: Path) -> None:
+def install_embedded_report_fonts(template_path: Path, font_dir: Path) -> int:
+    """Extract fonts embedded by Word so LibreOffice uses the template faces."""
+    main_ns = "http://schemas.openxmlformats.org/wordprocessingml/2006/main"
+    rel_ns = "http://schemas.openxmlformats.org/officeDocument/2006/relationships"
+    package_ns = "http://schemas.openxmlformats.org/package/2006/relationships"
+    with zipfile.ZipFile(template_path) as package:
+        if "word/fontTable.xml" not in package.namelist() or "word/_rels/fontTable.xml.rels" not in package.namelist():
+            return 0
+        fonts = ET.fromstring(package.read("word/fontTable.xml"))
+        relationships = ET.fromstring(package.read("word/_rels/fontTable.xml.rels"))
+        targets = {rel.attrib["Id"]: rel.attrib["Target"] for rel in relationships.findall(f"{{{package_ns}}}Relationship")}
+        font_dir.mkdir(parents=True, exist_ok=True)
+        written = 0
+        for font in fonts.findall(f"{{{main_ns}}}font"):
+            for embedded in font:
+                style = embedded.tag.rsplit("}", 1)[-1]
+                if not style.startswith("embed"):
+                    continue
+                rel_id = embedded.attrib.get(f"{{{rel_ns}}}id")
+                font_key = embedded.attrib.get(f"{{{main_ns}}}fontKey")
+                target = targets.get(rel_id or "")
+                if not target or not font_key:
+                    continue
+                package_path = posixpath.normpath(posixpath.join("word", target))
+                if not package_path.startswith("word/") or package_path not in package.namelist():
+                    continue
+                data = bytearray(package.read(package_path))
+                try:
+                    key = uuid.UUID(font_key.strip("{}")).bytes_le[::-1]
+                except ValueError:
+                    continue
+                for index in range(min(32, len(data))):
+                    data[index] ^= key[index % len(key)]
+
+                # OpenType fsType restricted-license and bitmap-only bits.
+                if data[:4] not in (b"\x00\x01\x00\x00", b"OTTO") or len(data) < 12:
+                    continue
+                table_count = int.from_bytes(data[4:6], "big")
+                fs_type = 0
+                for table_index in range(table_count):
+                    record = 12 + table_index * 16
+                    if record + 16 > len(data):
+                        break
+                    if data[record:record + 4] == b"OS/2":
+                        offset = int.from_bytes(data[record + 8:record + 12], "big")
+                        if offset + 10 <= len(data):
+                            fs_type = int.from_bytes(data[offset + 8:offset + 10], "big")
+                        break
+                if fs_type & (0x0002 | 0x0200):
+                    continue
+                extension = ".otf" if data[:4] == b"OTTO" else ".ttf"
+                filename = f"{written:02d}-{style}{extension}"
+                (font_dir / filename).write_bytes(data)
+                written += 1
+        return written
+
+
+def convert_word_reports_to_pdf(reports_dir: Path, template_path: Path) -> None:
     """Convert one report at a time to keep the worker's peak memory bounded."""
     libreoffice = shutil.which("libreoffice") or shutil.which("soffice")
     if libreoffice:
@@ -683,33 +742,42 @@ def convert_word_reports_to_pdf(reports_dir: Path) -> None:
         # LibreOffice can retain every document supplied on one command line.
         # A separate temporary profile and process for each student has a much
         # lower peak RAM requirement on Render's small instances.
-        for document in documents:
-            profile_dir = Path(tempfile.mkdtemp(prefix="mlcis-libreoffice-"))
-            command = [
-                libreoffice,
-                # ``Path.as_uri()`` already returns file:///tmp/... . Adding
-                # another file:// prefix produces an invalid profile URL and
-                # makes LibreOffice hang until the subprocess times out.
-                f"-env:UserInstallation={profile_dir.as_uri()}",
-                "--headless",
-                "--nologo",
-                "--nofirststartwizard",
-                "--norestore",
-                "--convert-to", "pdf:writer_pdf_Export",
-                "--outdir", str(reports_dir),
-                str(document),
-            ]
-            try:
-                completed = subprocess.run(command, capture_output=True, text=True, timeout=90)
-            except subprocess.TimeoutExpired as error:
-                raise ProcessingError(
-                    f"PDF export timed out for {document.name}. Please try generating the student cards again."
-                ) from error
-            finally:
-                shutil.rmtree(profile_dir, ignore_errors=True)
-            if completed.returncode != 0 or not document.with_suffix(".pdf").exists():
-                detail = (completed.stderr or completed.stdout or "LibreOffice could not export the PDF.").strip()
-                raise ProcessingError(f"PDF export failed for {document.name}: {detail[:260]}")
+        font_home = Path(tempfile.mkdtemp(prefix="mlcis-font-home-"))
+        font_dir = font_home / ".local" / "share" / "fonts"
+        try:
+            embedded_font_count = install_embedded_report_fonts(template_path, font_dir)
+            process_env = os.environ.copy()
+            process_env["HOME"] = str(font_home)
+            fc_cache = shutil.which("fc-cache")
+            if embedded_font_count and fc_cache:
+                subprocess.run(
+                    [fc_cache, "-f", str(font_dir)], capture_output=True, text=True,
+                    timeout=30, env=process_env,
+                )
+            for document in documents:
+                profile_dir = Path(tempfile.mkdtemp(prefix="mlcis-libreoffice-"))
+                command = [
+                    libreoffice,
+                    # ``Path.as_uri()`` already returns file:///tmp/... . Adding
+                    # another file:// prefix produces an invalid profile URL.
+                    f"-env:UserInstallation={profile_dir.as_uri()}",
+                    "--headless", "--nologo", "--nofirststartwizard", "--norestore",
+                    "--convert-to", "pdf:writer_pdf_Export",
+                    "--outdir", str(reports_dir), str(document),
+                ]
+                try:
+                    completed = subprocess.run(command, capture_output=True, text=True, timeout=90, env=process_env)
+                except subprocess.TimeoutExpired as error:
+                    raise ProcessingError(
+                        f"PDF export timed out for {document.name}. Please try generating the student cards again."
+                    ) from error
+                finally:
+                    shutil.rmtree(profile_dir, ignore_errors=True)
+                if completed.returncode != 0 or not document.with_suffix(".pdf").exists():
+                    detail = (completed.stderr or completed.stdout or "LibreOffice could not export the PDF.").strip()
+                    raise ProcessingError(f"PDF export failed for {document.name}: {detail[:260]}")
+        finally:
+            shutil.rmtree(font_home, ignore_errors=True)
     elif os.name == "nt":
         script = Path(__file__).with_name("word_to_pdf.ps1")
         command = ["powershell.exe", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", str(script), str(reports_dir)]
@@ -756,7 +824,7 @@ def generate_report_cards(
     gc.collect()
     report_format = "PDF"
     conversion_warning = None
-    convert_word_reports_to_pdf(reports_dir)
+    convert_word_reports_to_pdf(reports_dir, template_path)
     for docx_path in reports_dir.glob("*.docx"):
         docx_path.unlink()
     config = load_grade_config(grade)
