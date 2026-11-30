@@ -467,16 +467,47 @@ def report_values(
     cell_map = config.report_cell_map
     values: dict[str, str] = {
         cell_map.get("english_name", "F2"): roster_student.english_name,
-        cell_map.get("sex", "F4"): roster_student.sex,
-        cell_map.get("student_id", "F5"): roster_student.student_id,
-        cell_map.get("khmer_name", "M_50"): roster_student.khmer_name,
+        cell_map.get("sex", "F5"): roster_student.sex,
+        cell_map.get("student_id", "F4"): roster_student.student_id,
+        cell_map.get("khmer_name", "F3"): roster_student.khmer_name,
         cell_map.get("academic_year", "ACADEMIC_YEAR"): academic_year,
+        "F1": str(roster_student.number or student_index + 1),
+        "F6": roster_student.group,
+        "STUDENT_NAME": roster_student.english_name,
+        "KHMER_NAME": roster_student.khmer_name,
+        "STUDENT_ID": roster_student.student_id,
+        "SEX": roster_student.sex,
+        "GROUP": roster_student.group,
     }
+
+    # The new Q1 Word templates use duplicate F-cell merge fields. Their rows
+    # are relabeled at fill time with subject-specific names; supply those here.
+    english_keys = {
+        key for key in config.subject_score_keys
+        if key.startswith("english_") or key in {
+            "english", "chinese", "robothink", "computer", "arts",
+            "techbot_coding", "project_based",
+        }
+    }
+    khmer_keys = set(config.subject_score_keys) - english_keys
+    english_scores = [uploads_by_key[k].students[student_index].total for k in english_keys
+                      if k in uploads_by_key and uploads_by_key[k].students[student_index].total is not None]
+    khmer_scores = [uploads_by_key[k].students[student_index].total for k in khmer_keys
+                    if k in uploads_by_key and uploads_by_key[k].students[student_index].total is not None]
+    values["AVERAGE_ENGLISH"] = f"{sum(english_scores) / len(english_scores):.2f}" if english_scores else ""
+    values["AVERAGE_KHMER"] = f"{sum(khmer_scores) / len(khmer_scores):.2f}" if khmer_scores else ""
+    values["AVERAGE_GRADE_ENGLISH"] = config.letter_grade(sum(english_scores) / len(english_scores)) if english_scores else ""
+    values["AVERAGE_GRADE_KHMER"] = config.letter_grade(sum(khmer_scores) / len(khmer_scores)) if khmer_scores else ""
+    values["CREDITS_ENGLISH"] = str(sum(s.credit for s in config.subjects if s.key in english_keys and s.key in uploads_by_key and uploads_by_key[s.key].students[student_index].total is not None))
+    values["CREDITS_KHMER"] = str(sum(s.credit for s in config.subjects if s.key in khmer_keys and s.key in uploads_by_key and uploads_by_key[s.key].students[student_index].total is not None))
 
     # Per-subject score/grade/credit cells
     for idx, (key, score, grade_letter, subject) in enumerate(zip(
         config.subject_score_keys, scores, grades, config.subjects
     )):
+        values[f"SUBJECT_{key}_SCORE"] = f"{score:.2f}" if score is not None else ""
+        values[f"SUBJECT_{key}_GRADE"] = grade_letter if score is not None else ""
+        values[f"SUBJECT_{key}_CREDIT"] = str(subject.credit) if score is not None and key in uploads_by_key else ""
         if score is not None:
             values[f"F{7 + idx}"] = f"{score:.2f}"
             values[f"F{7 + idx + 16}"] = grade_letter
@@ -511,6 +542,14 @@ def report_values(
     values[cell_map.get("gpa", "F104")] = f"{gpa:.2f}" if gpa is not None else ""
     values[cell_map.get("rank", "F105")] = str(rank)
     values[cell_map.get("class_size", "F107")] = str(class_size)
+    values.update({
+        "OVERALL_AVERAGE": f"{overall:.2f}" if overall is not None else "",
+        "OVERALL_GRADE": config.letter_grade(overall) if overall is not None else "",
+        "GPA": f"{gpa:.2f}" if gpa is not None else "",
+        "TOTAL_CREDITS": str(earned_credits) if present_scores else "",
+        "RANK": str(rank),
+        "CLASS_SIZE": str(class_size),
+    })
 
     # Attendance
     for cell in cell_map.get("attendance", []):
@@ -532,9 +571,11 @@ def fill_merge_fields(
     values: dict[str, str],
     period: str,
     template_parts: list[tuple[zipfile.ZipInfo, bytes]] | None = None,
+    grade: int = 6,
 ) -> None:
     """Fill cached merge-field results without serializing/rebuilding Word XML."""
     quarter_names = {"Q1": "First", "Q2": "Second", "Q3": "Third", "Q4": "Fourth"}
+    config = load_grade_config(grade)
     field_pattern = re.compile(
         rb'(<w:fldChar\b[^>]*w:fldCharType="begin"[^>]*/>.*?<w:instrText\b[^>]*>(?P<instruction>.*?)</w:instrText>.*?<w:fldChar\b[^>]*w:fldCharType="separate"[^>]*/>)(?P<result>.*?)(<w:fldChar\b[^>]*w:fldCharType="end"[^>]*/>)',
         re.DOTALL,
@@ -550,14 +591,83 @@ def fill_merge_fields(
         result, changed = text_pattern.subn(lambda text: text.group(1) + replacement + text.group(3), match.group("result"), count=1)
         return match.group(1) + (result if changed else match.group("result")) + match.group(4)
 
+    def fix_new_report_fields(content: bytes) -> bytes:
+        """Give each row in the new report cards its own data field.
+
+        The supplied Word files contain copied merge-field names (for example,
+        several Khmer subjects all point to F15). Resolve fields from each row's
+        visible subject label so scores cannot be repeated across subjects.
+        """
+        subject_candidates: list[tuple[str, str]] = []
+        for subject in config.subjects:
+            for name in (subject.label, subject.source_subject, *subject.source_aliases):
+                normal = "".join(c for c in name.casefold() if c.isalnum())
+                if len(normal) >= 4:
+                    subject_candidates.append((normal, subject.key))
+        # Common labels abbreviated in the report card templates.
+        subject_candidates.extend([
+            ("robotics", "robothink"), ("math", "english_math"),
+            ("mathematics", "english_math"), ("science", "english_science"),
+        ])
+        subject_candidates.sort(key=lambda item: len(item[0]), reverse=True)
+        group = "khmer"
+        row_pattern = re.compile(rb"<w:tr\b[^>]*>.*?</w:tr>", re.DOTALL)
+        field_code = re.compile(rb"(MERGEFIELD\s+)(\"?)([^\"\\ ]+)")
+
+        def repair_row(row_match: re.Match[bytes]) -> bytes:
+            nonlocal group
+            row = row_match.group(0)
+            plain = re.sub(rb"<[^>]+>", b" ", row).decode("utf-8", errors="ignore")
+            label = "".join(c for c in plain.casefold() if c.isalnum())
+            if "subjectsinenglish" in label:
+                group = "english"
+            elif "subjectsinkhmer" in label:
+                group = "khmer"
+
+            key = next((subject_key for token, subject_key in subject_candidates if token in label), None)
+            names: list[str] = []
+            if key:
+                names = [f"SUBJECT_{key}_SCORE", f"SUBJECT_{key}_GRADE", f"SUBJECT_{key}_CREDIT"]
+            elif "scoreaverage" in label:
+                names = [f"AVERAGE_{group.upper()}", f"AVERAGE_GRADE_{group.upper()}", f"CREDITS_{group.upper()}"]
+            else:
+                for marker, field in (
+                    ("overallaverage", "OVERALL_AVERAGE"),
+                    ("cumulativelettergrade", "OVERALL_GRADE"), ("gpa", "GPA"),
+                    ("creditsearned", "TOTAL_CREDITS"), ("rank", "RANK"),
+                    ("numberofstudents", "CLASS_SIZE"),
+                ):
+                    if marker in label:
+                        names = [field]
+                        break
+
+            if not names:
+                return row
+            cursor = 0
+            def replace_code(match: re.Match[bytes]) -> bytes:
+                nonlocal cursor
+                if cursor >= len(names):
+                    return match.group(0)
+                code = names[cursor].encode("ascii")
+                cursor += 1
+                return match.group(1) + match.group(2) + code
+            return field_code.sub(replace_code, row)
+
+        return row_pattern.sub(repair_row, content)
+
     parts = template_parts or read_docx_template_parts(template_path)
     with zipfile.ZipFile(output_path, "w", zipfile.ZIP_DEFLATED, compresslevel=1) as destination:
         for info, original_content in parts:
             content = original_content
             if info.filename == "word/document.xml":
+                content = fix_new_report_fields(content)
                 content = field_pattern.sub(replace_field, content)
                 content = content.replace(b">Fourth</w:t>", f">{quarter_names[period]}</w:t>".encode("utf-8"))
-                content = content.replace(b">2025-2026</w:t>", f">{escape(values.get('ACADEMIC_YEAR', ''))}</w:t>".encode("utf-8"))
+                content = re.sub(
+                    rb">20\d{2}-20\d{2}</w:t>",
+                    f">{escape(values.get('ACADEMIC_YEAR', ''))}</w:t>".encode("utf-8"),
+                    content,
+                )
             destination.writestr(info, content)
 
 
@@ -604,7 +714,7 @@ def convert_word_reports_to_pdf(reports_dir: Path) -> None:
         completed = subprocess.run(command, capture_output=True, text=True, timeout=180)
     else:
         raise ProcessingError(
-            "PDF conversion is unavailable on this server. Student report cards are provided as a DOCX ZIP instead."
+            "PDF conversion is unavailable on this server. Install LibreOffice Writer to generate report cards as PDF."
         )
     expected = list(reports_dir.glob("*.docx"))
     if not libreoffice and (completed.returncode != 0 or any(not document.with_suffix(".pdf").exists() for document in expected)):
@@ -636,7 +746,7 @@ def generate_report_cards(
         stem = f"{index:02d}-{safe_filename(student.english_name)}"
         docx_path = reports_dir / f"{stem}.docx"
         values = report_values(index - 1, uploads, academic_year, len(uploads[0].students), grade)
-        fill_merge_fields(template_path, docx_path, values, period, template_parts)
+        fill_merge_fields(template_path, docx_path, values, period, template_parts, grade)
     # Generated DOCX files are now on disk. Releasing the cached template
     # parts before starting LibreOffice lowers concurrent Python + Office RAM.
     template_parts.clear()
@@ -644,14 +754,9 @@ def generate_report_cards(
     gc.collect()
     report_format = "PDF"
     conversion_warning = None
-    try:
-        convert_word_reports_to_pdf(reports_dir)
-    except ProcessingError as error:
-        report_format = "DOCX"
-        conversion_warning = str(error)
-    else:
-        for docx_path in reports_dir.glob("*.docx"):
-            docx_path.unlink()
+    convert_word_reports_to_pdf(reports_dir)
+    for docx_path in reports_dir.glob("*.docx"):
+        docx_path.unlink()
     config = load_grade_config(grade)
     archive_base = job_dir / f"Grade-{config.label.replace(' ', '')}-Student-Report-Cards"
     archive = Path(shutil.make_archive(str(archive_base), "zip", reports_dir))
