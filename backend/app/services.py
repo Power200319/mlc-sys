@@ -14,7 +14,7 @@ import time
 import os
 import gc
 from copy import copy
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, replace
 from pathlib import Path
 from typing import Any
 import re
@@ -246,6 +246,82 @@ def roster_matches(reference: list[Student], candidate: list[Student]) -> bool:
         elif left.english_name.casefold() != right.english_name.casefold():
             return False
     return True
+
+
+def align_subject_rosters(uploads: list[SubjectUpload]) -> tuple[list[SubjectUpload], list[str]]:
+    """Align subject scores to the largest roster, giving missing students zero."""
+    if not uploads:
+        return uploads, []
+
+    # The largest subject roster is the report-card class roster. Keep the
+    # original subject order when two subjects have the same number of rows.
+    roster_upload = max(uploads, key=lambda item: len(item.students))
+    roster = roster_upload.students
+    aligned_uploads: list[SubjectUpload] = []
+    notices: list[str] = []
+
+    def student_id_key(student: Student) -> str:
+        return student.student_id.strip().casefold()
+
+    def name_key(student: Student) -> str:
+        return " ".join(student.english_name.casefold().split())
+
+    for upload in uploads:
+        if upload is roster_upload:
+            aligned_uploads.append(upload)
+            continue
+
+        by_id: dict[str, Student] = {}
+        by_name: dict[str, list[Student]] = {}
+        for student in upload.students:
+            sid = student_id_key(student)
+            if sid:
+                if sid in by_id:
+                    raise ProcessingError(
+                        f"{upload.mapping.label}: duplicate student ID {student.student_id!r}; "
+                        "scores cannot be matched safely."
+                    )
+                by_id[sid] = student
+            by_name.setdefault(name_key(student), []).append(student)
+
+        matched_rows: set[int] = set()
+        aligned_students: list[Student] = []
+        missing = 0
+        for student in roster:
+            sid = student_id_key(student)
+            match = by_id.get(sid) if sid else None
+            if match is None:
+                candidates = by_name.get(name_key(student), [])
+                # Names are a fallback only when one roster is missing an ID;
+                # conflicting IDs must not exchange scores.
+                candidates = [candidate for candidate in candidates if not (
+                    sid and student_id_key(candidate) and student_id_key(candidate) != sid
+                )]
+                if len(candidates) > 1:
+                    raise ProcessingError(
+                        f"{upload.mapping.label}: multiple students share the name "
+                        f"{student.english_name!r} without matching IDs."
+                    )
+                match = candidates[0] if candidates else None
+
+            if match is None:
+                aligned_students.append(replace(student, total=0.0, comments=(None, None, None)))
+                missing += 1
+            else:
+                aligned_students.append(match)
+                matched_rows.add(id(match))
+
+        extra = len(upload.students) - len(matched_rows)
+        if missing:
+            notices.append(f"{upload.mapping.label}: {missing} missing student score(s) were set to 0.")
+        if extra > 0:
+            notices.append(
+                f"{upload.mapping.label}: {extra} student row(s) not found in the largest roster were skipped."
+            )
+        aligned_uploads.append(replace(upload, students=aligned_students))
+
+    aligned_uploads.sort(key=lambda item: 0 if item is roster_upload else 1)
+    return aligned_uploads, notices
 
 
 def clear_sample_constants(sheet, first_data_row: int, last_column: int) -> None:
@@ -1063,11 +1139,6 @@ def process_gradebooks(
                         f"{upload.name} / {subject_upload.mapping.label} is set to {subject_upload.source_period}; "
                         f"it cannot be imported into {period}."
                     )
-                if subject_uploads and not roster_matches(subject_uploads[0].students, subject_upload.students):
-                    raise ProcessingError(
-                        f"{upload.name} / {subject_upload.mapping.label}: student roster does not match "
-                        "the first detected subject. Use files for the same class only."
-                    )
                 previous = uploads_by_subject.get(subject_upload.mapping.key)
                 if previous is not None:
                     subject_uploads[subject_uploads.index(previous)] = subject_upload
@@ -1079,6 +1150,10 @@ def process_gradebooks(
                 uploads_by_subject[subject_upload.mapping.key] = subject_upload
         finally:
             source_path.unlink(missing_ok=True)
+
+    subject_uploads, roster_notices = align_subject_rosters(subject_uploads)
+    if not subject_uploads:
+        raise ProcessingError("No supported subject data was found in the uploaded files.")
 
     scoring_output = job_dir / output_filename(grade)
     try:
@@ -1109,11 +1184,12 @@ def process_gradebooks(
          if scoring_workbook is None else
          "The uploaded scoring workbook is continued. Existing quarters, comments, and manual exam values are preserved."),
         f"Selected destination: {config.period_sheets[period]}; imported subjects: {', '.join(item.mapping.label for item in subject_uploads)}.",
-        "All uploaded subject files must have the same student roster. Matching uses student ID when present, otherwise exact English name and order.",
+        f"The class roster is taken from the subject with the most students ({len(first.students)}). Subject scores are matched by student ID, with English name as a fallback when an ID is missing; students absent from a subject receive 0 for that subject.",
         "Only cached numeric Total values are imported. Missing cached totals remain blank.",
         "Achievement, Attitude, Areas to improve, and Teacher's Name are imported into the matching Comment Q subject group when source comments are present.",
         "Existing #REF! formulas and external links in the format are preserved and not repaired.",
     ]
+    warnings.extend(roster_notices)
     if subjects_without_cached_totals:
         warnings.append(
             "No cached Total values were found for: "
