@@ -806,6 +806,9 @@ def generate_report_cards(
 ) -> tuple[Path, int, str, str | None]:
     if not template_path.exists():
         raise ProcessingError("The report-card Word template file could not be found.")
+    if not uploads or not uploads[0].students:
+        raise ProcessingError("No students are available for report-card generation.")
+    student_count = len(uploads[0].students)
     reports_dir = job_dir / "student-report-cards"
     reports_dir.mkdir(exist_ok=True)
     # The previous implementation repeatedly opened and decompressed the same
@@ -815,7 +818,7 @@ def generate_report_cards(
     for index, student in enumerate(uploads[0].students, start=1):
         stem = f"{index:02d}-{safe_filename(student.english_name)}"
         docx_path = reports_dir / f"{stem}.docx"
-        values = report_values(index - 1, uploads, academic_year, len(uploads[0].students), grade)
+        values = report_values(index - 1, uploads, academic_year, student_count, grade)
         fill_merge_fields(template_path, docx_path, values, period, template_parts, grade)
     # Generated DOCX files are now on disk. Releasing the cached template
     # parts before starting LibreOffice lowers concurrent Python + Office RAM.
@@ -834,7 +837,7 @@ def generate_report_cards(
     config = load_grade_config(grade)
     archive_base = job_dir / f"Grade-{config.label.replace(' ', '')}-Student-Report-Cards"
     archive = Path(shutil.make_archive(str(archive_base), "zip", reports_dir))
-    return archive, len(uploads[0].students), report_format, conversion_warning
+    return archive, student_count, report_format, conversion_warning
 
 
 def build_subject_uploads(path: Path, filename: str, grade: int = 6) -> list[SubjectUpload]:
