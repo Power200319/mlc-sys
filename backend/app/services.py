@@ -821,6 +821,10 @@ def generate_report_cards(
     # parts before starting LibreOffice lowers concurrent Python + Office RAM.
     template_parts.clear()
     del template_parts
+    # The report context can contain thousands of per-subject Student objects.
+    # Release them before LibreOffice starts so Python and Writer do not keep
+    # their peaks resident at the same time.
+    uploads.clear()
     gc.collect()
     report_format = "PDF"
     conversion_warning = None

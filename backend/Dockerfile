@@ -23,4 +23,4 @@ RUN useradd --create-home --uid 10001 gradebook \
     && chown -R gradebook:gradebook /app
 USER gradebook
 
-CMD gunicorn backend.wsgi:application --bind 0.0.0.0:${PORT:-8000} --workers 1 --timeout 360 --max-requests ${GUNICORN_MAX_REQUESTS:-5} --max-requests-jitter 1
+CMD gunicorn backend.wsgi:application --bind 0.0.0.0:${PORT:-8000} --workers 1 --timeout 360 --max-requests ${GUNICORN_MAX_REQUESTS:-1} --max-requests-jitter 0
