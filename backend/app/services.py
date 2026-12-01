@@ -579,19 +579,28 @@ def fill_merge_fields(
     quarter_names = {"Q1": "First", "Q2": "Second", "Q3": "Third", "Q4": "Fourth"}
     config = load_grade_config(grade)
     field_pattern = re.compile(
-        rb'(<w:fldChar\b[^>]*w:fldCharType="begin"[^>]*/>.*?<w:instrText\b[^>]*>(?P<instruction>.*?)</w:instrText>.*?<w:fldChar\b[^>]*w:fldCharType="separate"[^>]*/>)(?P<result>.*?)(<w:fldChar\b[^>]*w:fldCharType="end"[^>]*/>)',
+        rb'(?P<begin><w:fldChar\b[^>]*w:fldCharType="begin"[^>]*/>)'
+        rb'(?P<instructions>.*?)'
+        rb'(?P<separate><w:fldChar\b[^>]*w:fldCharType="separate"[^>]*/>)'
+        rb'(?P<result>.*?)'
+        rb'(?P<end><w:fldChar\b[^>]*w:fldCharType="end"[^>]*/>)',
         re.DOTALL,
     )
+    instruction_text_pattern = re.compile(rb'(<w:instrText\b[^>]*>)(.*?)(</w:instrText>)', re.DOTALL)
     text_pattern = re.compile(rb'(<w:t\b[^>]*>)(.*?)(</w:t>)', re.DOTALL)
 
     def replace_field(match: re.Match[bytes]) -> bytes:
-        instruction = match.group("instruction").decode("utf-8", errors="ignore")
+        instruction = b"".join(piece[1] for piece in instruction_text_pattern.findall(match.group("instructions")))
+        instruction = instruction.decode("utf-8", errors="ignore")
         field = re.search(r'MERGEFIELD\s+"?([^"\\ ]+)', instruction)
         if not field:
             return match.group(0)
         replacement = escape(values.get(field.group(1), "")).encode("utf-8")
         result, changed = text_pattern.subn(lambda text: text.group(1) + replacement + text.group(3), match.group("result"), count=1)
-        return match.group(1) + (result if changed else match.group("result")) + match.group(4)
+        return (
+            match.group("begin") + match.group("instructions") + match.group("separate")
+            + (result if changed else match.group("result")) + match.group("end")
+        )
 
     def fix_new_report_fields(content: bytes) -> bytes:
         """Give each row in the new report cards its own data field.
@@ -612,11 +621,36 @@ def fill_merge_fields(
             ("mathematics", "english_math"), ("science", "english_science"),
         ])
         subject_candidates.sort(key=lambda item: len(item[0]), reverse=True)
+        english_keys = {
+            key for key in config.subject_score_keys
+            if key.startswith("english_") or key in {
+                "english", "chinese", "robothink", "computer", "arts",
+                "techbot_coding", "project_based",
+            }
+        }
+        khmer_keys = set(config.subject_score_keys) - english_keys
         group = "khmer"
         row_pattern = re.compile(rb"<w:tr\b[^>]*>.*?</w:tr>", re.DOTALL)
-        # Stop at the XML tag boundary as well as whitespace; field codes are
-        # identifiers, and allowing '<' here consumed </w:instrText> in DOCX.
-        field_code = re.compile(rb"(MERGEFIELD\s+)(\"?)([A-Za-z0-9_]+)")
+        complex_field_pattern = re.compile(
+            rb'(?P<begin><w:fldChar\b[^>]*w:fldCharType="begin"[^>]*/>)'
+            rb'(?P<instructions>.*?)'
+            rb'(?P<separate><w:fldChar\b[^>]*w:fldCharType="separate"[^>]*/>)',
+            re.DOTALL,
+        )
+
+        def rename_field_instruction(instructions: bytes, name: str) -> bytes:
+            pieces = list(instruction_text_pattern.finditer(instructions))
+            if not pieces:
+                return instructions
+            output = bytearray()
+            cursor = 0
+            for index, piece in enumerate(pieces):
+                output.extend(instructions[cursor:piece.start()])
+                content = f" MERGEFIELD {name}".encode("ascii") if index == 0 else b""
+                output.extend(piece.group(1) + content + piece.group(3))
+                cursor = piece.end()
+            output.extend(instructions[cursor:])
+            return bytes(output)
 
         def repair_row(row_match: re.Match[bytes]) -> bytes:
             nonlocal group
@@ -628,7 +662,11 @@ def fill_merge_fields(
             elif "subjectsinkhmer" in label:
                 group = "khmer"
 
-            key = next((subject_key for token, subject_key in subject_candidates if token in label), None)
+            allowed_keys = english_keys if group == "english" else khmer_keys
+            key = next((
+                subject_key for token, subject_key in subject_candidates
+                if subject_key in allowed_keys and token in label
+            ), None)
             names: list[str] = []
             if key:
                 names = [f"SUBJECT_{key}_SCORE", f"SUBJECT_{key}_GRADE", f"SUBJECT_{key}_CREDIT"]
@@ -648,14 +686,15 @@ def fill_merge_fields(
             if not names:
                 return row
             cursor = 0
-            def replace_code(match: re.Match[bytes]) -> bytes:
+            def replace_row_field(match: re.Match[bytes]) -> bytes:
                 nonlocal cursor
-                if cursor >= len(names):
+                instruction = b"".join(piece[1] for piece in instruction_text_pattern.findall(match.group("instructions")))
+                if not re.search(rb"MERGEFIELD\s+", instruction) or cursor >= len(names):
                     return match.group(0)
-                code = names[cursor].encode("ascii")
+                instructions = rename_field_instruction(match.group("instructions"), names[cursor])
                 cursor += 1
-                return match.group(1) + match.group(2) + code
-            return field_code.sub(replace_code, row)
+                return match.group("begin") + instructions + match.group("separate")
+            return complex_field_pattern.sub(replace_row_field, row)
 
         return row_pattern.sub(repair_row, content)
 
