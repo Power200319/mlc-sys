@@ -35,6 +35,7 @@ class GradeConfig:
     label: str
     scoring_template: str
     report_template: str | None
+    report_branches: dict[str, str] = field(default_factory=dict)
     semester_template: str | None = None
     end_year_template: str | None = None
     periods: tuple[str, ...] = ("Q1", "Q2", "Q3", "Q4")
@@ -111,11 +112,18 @@ def load_grade_config(grade: int) -> GradeConfig:
         for s in data.get("subjects", [])
     )
 
+    report_template = data.get("report_template")
+    report_branches = data.get("report_branches", {})
+    if not report_branches and report_template:
+        # Existing single-branch profiles are treated as the PL branch.
+        report_branches = {"PL": report_template}
+
     return GradeConfig(
         grade=grade,
         label=f"Grade {grade} ({data['label']})",
         scoring_template=data["scoring_template"],
-        report_template=data["report_template"],
+        report_template=report_template or next(iter(report_branches.values()), None),
+        report_branches=report_branches,
         semester_template=data.get("semester_template"),
         end_year_template=data.get("end_year_template"),
         periods=tuple(data.get("periods", ["Q1", "Q2", "Q3", "Q4"])),

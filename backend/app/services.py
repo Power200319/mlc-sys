@@ -916,7 +916,7 @@ def save_report_context(job_dir: Path, uploads: list[SubjectUpload], academic_ye
     (job_dir / "report-context.json").write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
 
 
-def generate_reports_for_job(job_id: str, grade: int) -> dict[str, Any]:
+def generate_reports_for_job(job_id: str, grade: int, branch: str = "") -> dict[str, Any]:
     """Generate report cards only after the teacher has reviewed scoring."""
     if not re.fullmatch(r"[0-9a-f]{32}", job_id or ""):
         raise ProcessingError("Scoring review session was not found.")
@@ -928,6 +928,12 @@ def generate_reports_for_job(job_id: str, grade: int) -> dict[str, Any]:
     if context.get("grade") != grade:
         raise ProcessingError("The selected grade does not match this scoring review session.")
     config = load_grade_config(grade)
+    if not branch:
+        branch = next(iter(config.report_branches), "")
+    template_relative_path = config.report_branches.get(branch)
+    if not template_relative_path:
+        choices = ", ".join(config.report_branches) or "none"
+        raise ProcessingError(f"Unknown report-card branch. Available branch: {choices}.")
     uploads = [
         SubjectUpload(
             "", item["source_subject"], "", config.mapping_by_key[item["key"]], context["period"],
@@ -938,12 +944,13 @@ def generate_reports_for_job(job_id: str, grade: int) -> dict[str, Any]:
     stage = print_stages(grade).get(next((key for key, value in print_stages(grade).items() if value["period"] == context["period"]), ""))
     if not stage or not stage["report"]:
         raise ProcessingError("This print package uses the Final Semester sheet after the manual exam; student cards are not generated here.")
-    template = configured_templates(grade)[stage["template"]]
-    if template is None:
+    template = Path(settings.BASE_DIR) / template_relative_path
+    if not template.exists():
         raise ProcessingError(f"{config.label} has no verified report-card template yet.")
     archive, count, report_format, warning = generate_report_cards(template, job_dir, uploads, context["academic_year"], context["period"], grade)
     return {
         "report_cards": {"available": True, "filename": archive.name, "count": count, "format": report_format,
+                         "branch": branch,
                          "download": f"/api/download/{job_id}/report_cards/"},
         "warnings": [warning] if warning else [],
     }
@@ -1082,6 +1089,7 @@ def process_gradebooks(
         "period": period,
         "grade": grade,
         "grade_label": config.label,
+        "report_branches": [{"value": name, "label": name} for name in config.report_branches],
         "student_count": len(first.students),
         "populated_students": len(first.students),
         "processing_seconds": round(time.monotonic() - started_at, 1),

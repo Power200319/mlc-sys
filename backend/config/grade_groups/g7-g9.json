@@ -1,7 +1,8 @@
 {
   "label": "G7-G9 profile",
   "scoring_template": "templates/grade_groups/g7-g9.xlsm",
-  "report_template": "templates/report_cards/g7-g9-q1.docx",
+  "report_template": "templates/report_cards/PL/g7-g9-q1.docx",
+  "report_branches": {"PL": "templates/report_cards/PL/g7-g9-q1.docx"},
   "periods": ["Q1", "Q2", "Q3", "Q4"],
   "period_sheets": {"Q1": "Q1", "Q2": "Q2", "Q3": "Q3", "Q4": "Q4"},
   "comment_sheets": {"Q1": "Comment Q1", "Q2": "Comment Q2", "Q3": "Comment Q3", "Q4": "Comment Q4"},

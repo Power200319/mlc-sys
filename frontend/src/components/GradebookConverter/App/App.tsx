@@ -109,13 +109,14 @@ const App = () => {
     }
   }
 
-  const generateReports = async () => {
+  const generateReports = async (branch: string) => {
     if (!result) return
     setGeneratingReports(true)
     setError('')
     const data = new FormData()
     data.append('job_id', result.job_id)
     data.append('grade', String(result.grade))
+    data.append('branch', branch)
     try {
       const apiBase = import.meta.env.VITE_API_BASE_URL || ''
       const response = await fetch(`${apiBase}/api/generate-reports/`, { method: 'POST', body: data })

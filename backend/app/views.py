@@ -87,7 +87,12 @@ def generate_reports(request):
     except (TypeError, ValueError):
         grade = 6
     try:
-        return JsonResponse(generate_reports_for_job(request.POST.get("job_id", ""), grade), status=201)
+        return JsonResponse(
+            generate_reports_for_job(
+                request.POST.get("job_id", ""), grade, request.POST.get("branch", "")
+            ),
+            status=201,
+        )
     except ProcessingError as error:
         return JsonResponse({"error": str(error)}, status=400)
     except Exception:

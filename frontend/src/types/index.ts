@@ -5,6 +5,7 @@ export interface Output {
   filename?: string
   count?: number
   format?: 'PDF' | 'DOCX'
+  branch?: string
 }
 
 export interface Subject {
@@ -18,12 +19,18 @@ export interface GradeOption {
   label: string
 }
 
+export interface BranchOption {
+  value: string
+  label: string
+}
+
 export interface Result {
   job_id: string
   print_stage?: string | null
   period: string
   grade: number
   grade_label: string
+  report_branches?: BranchOption[]
   print_label?: string | null
   student_count: number
   populated_students: number

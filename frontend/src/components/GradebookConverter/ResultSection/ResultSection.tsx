@@ -1,14 +1,22 @@
+import { useEffect, useState } from 'react'
 import type { Result } from '../../../types'
 import { Card, CardHeader, CardBody } from '../../ui'
 import './ResultSection.css'
 
 export interface ResultSectionProps {
   result: Result
-  onGenerateReports?: () => void
+  onGenerateReports?: (branch: string) => void
   generatingReports?: boolean
 }
 
 export const ResultSection = ({ result, onGenerateReports, generatingReports = false }: ResultSectionProps) => {
+  const branches = result.report_branches || []
+  const [branchPickerOpen, setBranchPickerOpen] = useState(false)
+  const [selectedBranch, setSelectedBranch] = useState(branches[0]?.value || '')
+  useEffect(() => {
+    setSelectedBranch(branches[0]?.value || '')
+  }, [result.job_id, result.report_branches])
+
   const scoringOutput = result.outputs.scoring
   const reportOutput = result.outputs.report_cards
   const apiBase = (import.meta.env.VITE_API_BASE_URL || '').replace(/\/$/, '')
@@ -86,7 +94,7 @@ export const ResultSection = ({ result, onGenerateReports, generatingReports = f
                 </svg>
               </span>
               <div className="download-btn-content">
-                <span>Download Student {reportOutput.format || 'PDF'} Reports (ZIP)</span>
+                <span>Download {reportOutput.branch ? `${reportOutput.branch} Branch ` : ''}Student {reportOutput.format || 'PDF'} Reports (ZIP)</span>
                 <span className="download-btn-meta">{reportOutput.count} {reportOutput.format || 'PDF'} reports</span>
               </div>
             </a>
@@ -101,9 +109,37 @@ export const ResultSection = ({ result, onGenerateReports, generatingReports = f
                 </svg>
               </span>
               <span>{reportOutput.reason}</span>
-              {onGenerateReports && <button className="btn btn-primary btn-sm" type="button" onClick={onGenerateReports} disabled={generatingReports}>
-                {generatingReports ? 'Generating Student Cards…' : 'Generate Student Cards'}
+              {onGenerateReports && !branchPickerOpen && <button className="btn btn-primary btn-sm" type="button" onClick={() => setBranchPickerOpen(true)} disabled={generatingReports}>
+                Choose Branch & Generate Cards
               </button>}
+            </div>
+          )}
+          {onGenerateReports && branchPickerOpen && !reportOutput.available && (
+            <div className="report-branch-picker">
+              <label htmlFor="report-branch">Select branch for student cards</label>
+              <span className="report-branch-template-hint">
+                {result.grade_label} report template will be used for the selected branch.
+              </span>
+              <select
+                id="report-branch"
+                value={selectedBranch}
+                onChange={(event) => setSelectedBranch(event.target.value)}
+                disabled={generatingReports || branches.length === 0}
+              >
+                {branches.map((branch) => <option key={branch.value} value={branch.value}>{branch.label}</option>)}
+              </select>
+              {branches.length === 0 && <span>No report-card branches are configured for this grade.</span>}
+              <div className="report-branch-actions">
+                <button type="button" className="btn btn-secondary btn-sm" onClick={() => setBranchPickerOpen(false)} disabled={generatingReports}>Cancel</button>
+                <button
+                  type="button"
+                  className="btn btn-primary btn-sm"
+                  onClick={() => onGenerateReports(selectedBranch)}
+                  disabled={generatingReports || !selectedBranch}
+                >
+                  {generatingReports ? 'Generating Student Cards…' : `Generate for ${selectedBranch || 'branch'}`}
+                </button>
+              </div>
             </div>
           )}
         </CardBody>
