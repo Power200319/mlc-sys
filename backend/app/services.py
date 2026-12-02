@@ -938,6 +938,9 @@ def convert_word_reports_to_pdf(reports_dir: Path, template_path: Path) -> None:
                 if completed.returncode != 0 or not document.with_suffix(".pdf").exists():
                     detail = (completed.stderr or completed.stdout or "LibreOffice could not export the PDF.").strip()
                     raise ProcessingError(f"PDF export failed for {document.name}: {detail[:260]}")
+                # Keep only finished PDFs on disk while the rest are converted.
+                # This limits page-cache pressure on small Render instances.
+                document.unlink(missing_ok=True)
         finally:
             shutil.rmtree(font_home, ignore_errors=True)
     elif os.name == "nt":
@@ -972,7 +975,10 @@ def generate_report_cards(
         raise ProcessingError("No students are available for report-card generation.")
     student_count = len(uploads[0].students)
     reports_dir = job_dir / "student-report-cards"
-    reports_dir.mkdir(exist_ok=True)
+    # A user may regenerate the same job after a template update. Remove the
+    # prior PDFs first so LibreOffice cannot leave/reuse stale outputs.
+    shutil.rmtree(reports_dir, ignore_errors=True)
+    reports_dir.mkdir(parents=True, exist_ok=True)
     # The previous implementation repeatedly opened and decompressed the same
     # Word template once per student. Keep the original archive parts in memory
     # for this short-lived job instead.
@@ -1096,6 +1102,8 @@ def generate_reports_for_job(job_id: str, grade: int, branch: str = "") -> dict[
     context = json.loads(context_path.read_text(encoding="utf-8"))
     if context.get("grade") != grade:
         raise ProcessingError("The selected grade does not match this scoring review session.")
+    academic_year = context["academic_year"]
+    period = context["period"]
     config = load_grade_config(grade)
     if not branch:
         branch = next(iter(config.report_branches), "")
@@ -1110,13 +1118,17 @@ def generate_reports_for_job(job_id: str, grade: int, branch: str = "") -> dict[
         )
         for item in context["subjects"]
     ]
-    stage = print_stages(grade).get(next((key for key, value in print_stages(grade).items() if value["period"] == context["period"]), ""))
+    stage = print_stages(grade).get(next((key for key, value in print_stages(grade).items() if value["period"] == period), ""))
     if not stage or not stage["report"]:
         raise ProcessingError("This print package uses the Final Semester sheet after the manual exam; student cards are not generated here.")
     template = Path(settings.BASE_DIR) / template_relative_path
     if not template.exists():
         raise ProcessingError(f"{config.label} has no verified report-card template yet.")
-    archive, count, report_format, warning = generate_report_cards(template, job_dir, uploads, context["academic_year"], context["period"], grade)
+    # The JSON context duplicates every student's subject data. Release it
+    # before opening LibreOffice, which has the highest memory peak.
+    del context
+    gc.collect()
+    archive, count, report_format, warning = generate_report_cards(template, job_dir, uploads, academic_year, period, grade)
     return {
         "report_cards": {"available": True, "filename": archive.name, "count": count, "format": report_format,
                          "branch": branch,

@@ -21,7 +21,7 @@ services:
       - key: MLCIS_JOB_RETENTION_SECONDS
         value: "3600"
       - key: GUNICORN_MAX_REQUESTS
-        value: "5"
+        value: "1"
 
 databases:
   - name: mlcis-db
