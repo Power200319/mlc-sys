@@ -24,6 +24,7 @@ import subprocess
 import tempfile
 import posixpath
 import xml.etree.ElementTree as ET
+from contextlib import contextmanager
 from xml.sax.saxutils import escape
 
 from django.conf import settings
@@ -1038,6 +1039,60 @@ def convert_word_reports_to_pdf(reports_dir: Path, template_path: Path) -> None:
         raise ProcessingError(f"PDF export failed: {detail[:300]}")
 
 
+@contextmanager
+def libreoffice_report_exporter(template_path: Path):
+    """Prepare one reusable font environment and export one DOCX at a time."""
+    libreoffice = shutil.which("libreoffice") or shutil.which("soffice")
+    if not libreoffice:
+        yield None
+        return
+
+    font_home = Path(tempfile.mkdtemp(prefix="mlcis-font-home-"))
+    font_dir = font_home / ".local" / "share" / "fonts"
+    try:
+        embedded_font_count = install_embedded_report_fonts(template_path, font_dir)
+        process_env = os.environ.copy()
+        process_env["HOME"] = str(font_home)
+        fc_cache = shutil.which("fc-cache")
+        if embedded_font_count and fc_cache:
+            subprocess.run(
+                [fc_cache, "-f", str(font_dir)], capture_output=True, text=True,
+                timeout=30, env=process_env,
+            )
+
+        def export_one(document: Path) -> None:
+            reports_dir = document.parent
+            report_card_memory(f"before-lo:{document.name}")
+            profile_dir = Path(tempfile.mkdtemp(prefix="mlcis-libreoffice-"))
+            command = [
+                libreoffice,
+                f"-env:UserInstallation={profile_dir.as_uri()}",
+                "--headless", "--nologo", "--nofirststartwizard", "--norestore",
+                "--convert-to", "pdf:writer_pdf_Export",
+                "--outdir", str(reports_dir), str(document),
+            ]
+            try:
+                completed = subprocess.run(
+                    command, capture_output=True, text=True, timeout=90, env=process_env,
+                )
+            except subprocess.TimeoutExpired as error:
+                raise ProcessingError(
+                    f"PDF export timed out for {document.name}. Please try generating the student cards again."
+                ) from error
+            finally:
+                shutil.rmtree(profile_dir, ignore_errors=True)
+            if completed.returncode != 0 or not document.with_suffix(".pdf").exists():
+                detail = (completed.stderr or completed.stdout or "LibreOffice could not export the PDF.").strip()
+                raise ProcessingError(f"PDF export failed for {document.name}: {detail[:260]}")
+            document.unlink(missing_ok=True)
+            release_memory()
+            report_card_memory(f"after-lo:{document.name}")
+
+        yield export_one
+    finally:
+        shutil.rmtree(font_home, ignore_errors=True)
+
+
 def apply_report_card_branding(pdf_path: Path, template_path: Path, grade: int) -> None:
     """Restore the PL header, watermark, and footer artwork after Writer export."""
     if grade <= 3:
@@ -1088,34 +1143,45 @@ def generate_report_cards(
     # prior PDFs first so LibreOffice cannot leave/reuse stale outputs.
     shutil.rmtree(reports_dir, ignore_errors=True)
     reports_dir.mkdir(parents=True, exist_ok=True)
-    # The previous implementation repeatedly opened and decompressed the same
-    # Word template once per student. Keep the original archive parts in memory
-    # for this short-lived job instead.
-    template_parts = read_docx_template_parts(template_path)
-    for index, student in enumerate(uploads[0].students, start=1):
-        stem = f"{index:02d}-{safe_filename(student.english_name)}"
-        docx_path = reports_dir / f"{stem}.docx"
-        values = report_values(index - 1, uploads, academic_year, student_count, grade)
-        fill_merge_fields(template_path, docx_path, values, period, template_parts, grade)
-    # Generated DOCX files are now on disk. Releasing the cached template
-    # parts before starting LibreOffice lowers concurrent Python + Office RAM.
-    template_parts.clear()
-    del template_parts
-    # The report context can contain thousands of per-subject Student objects.
-    # Release them before LibreOffice starts so Python and Writer do not keep
-    # their peaks resident at the same time.
+    # Resolve all score dictionaries while uploads are available, then release
+    # the roster before LibreOffice starts. The dictionaries are much smaller
+    # than retaining every subject's Student objects through PDF export.
+    values_by_student = [
+        report_values(index, uploads, academic_year, student_count, grade)
+        for index in range(student_count)
+    ]
     uploads.clear()
     release_memory()
-    report_card_memory("before-lo-batch")
+    report_card_memory("after-score-values")
     report_format = "PDF"
     conversion_warning = None
-    convert_word_reports_to_pdf(reports_dir, template_path)
+    template_parts = read_docx_template_parts(template_path)
+    with libreoffice_report_exporter(template_path) as export_one:
+        for index, values in enumerate(values_by_student, start=1):
+            stem = f"{index:02d}-{safe_filename(values.get('STUDENT_NAME', 'student'))}"
+            docx_path = reports_dir / f"{stem}.docx"
+            fill_merge_fields(template_path, docx_path, values, period, template_parts, grade)
+            values_by_student[index - 1] = {}
+            values = None
+            release_memory()
+            if export_one is None:
+                continue
+            export_one(docx_path)
+            pdf_path = docx_path.with_suffix(".pdf")
+            apply_report_card_branding(pdf_path, template_path, grade)
+            release_memory()
+            report_card_memory(f"after-pdf-branding:{pdf_path.name}")
+
+    template_parts.clear()
+    del template_parts
+    del values_by_student
     release_memory()
-    report_card_memory("before-pdf-branding")
-    for pdf_path in reports_dir.glob("*.pdf"):
-        apply_report_card_branding(pdf_path, template_path, grade)
-        release_memory()
-        report_card_memory(f"after-pdf-branding:{pdf_path.name}")
+    if not shutil.which("libreoffice") and not shutil.which("soffice"):
+        convert_word_reports_to_pdf(reports_dir, template_path)
+        for pdf_path in reports_dir.glob("*.pdf"):
+            apply_report_card_branding(pdf_path, template_path, grade)
+            release_memory()
+            report_card_memory(f"after-pdf-branding:{pdf_path.name}")
     for docx_path in reports_dir.glob("*.docx"):
         docx_path.unlink()
     config = load_grade_config(grade)
