@@ -249,16 +249,9 @@ def roster_matches(reference: list[Student], candidate: list[Student]) -> bool:
 
 
 def align_subject_rosters(uploads: list[SubjectUpload]) -> tuple[list[SubjectUpload], list[str]]:
-    """Align subject scores to the largest roster, giving missing students zero."""
+    """Deduplicate rosters, then align subject scores to the largest roster."""
     if not uploads:
         return uploads, []
-
-    # The largest subject roster is the report-card class roster. Keep the
-    # original subject order when two subjects have the same number of rows.
-    roster_upload = max(uploads, key=lambda item: len(item.students))
-    roster = roster_upload.students
-    aligned_uploads: list[SubjectUpload] = []
-    notices: list[str] = []
 
     def student_id_key(student: Student) -> str:
         return student.student_id.strip().casefold()
@@ -266,7 +259,61 @@ def align_subject_rosters(uploads: list[SubjectUpload]) -> tuple[list[SubjectUpl
     def name_key(student: Student) -> str:
         return " ".join(student.english_name.casefold().split())
 
+    def same_student(left: Student, right: Student) -> bool:
+        left_id, right_id = student_id_key(left), student_id_key(right)
+        if left_id and right_id:
+            return left_id == right_id
+        return bool(name_key(left) and name_key(left) == name_key(right))
+
+    def deduplicate(upload: SubjectUpload) -> tuple[SubjectUpload, int, int]:
+        unique: list[Student] = []
+        duplicate_count = conflict_count = 0
+        for incoming in upload.students:
+            existing_index = next(
+                (index for index, existing in enumerate(unique) if same_student(existing, incoming)),
+                None,
+            )
+            if existing_index is None:
+                unique.append(incoming)
+                continue
+
+            duplicate_count += 1
+            existing = unique[existing_index]
+            if existing.total is not None and incoming.total is not None and existing.total != incoming.total:
+                conflict_count += 1
+            comments = tuple(left or right for left, right in zip(existing.comments, incoming.comments))
+            unique[existing_index] = replace(
+                existing,
+                number=existing.number or incoming.number,
+                khmer_name=existing.khmer_name or incoming.khmer_name,
+                student_id=existing.student_id or incoming.student_id,
+                sex=existing.sex or incoming.sex,
+                group=existing.group or incoming.group,
+                total=existing.total if existing.total is not None else incoming.total,
+                comments=comments,
+            )
+        return replace(upload, students=unique), duplicate_count, conflict_count
+
+    cleaned_uploads: list[SubjectUpload] = []
+    notices: list[str] = []
     for upload in uploads:
+        cleaned, duplicate_count, conflict_count = deduplicate(upload)
+        cleaned_uploads.append(cleaned)
+        if duplicate_count:
+            notices.append(f"{upload.mapping.label}: removed {duplicate_count} duplicate student row(s).")
+        if conflict_count:
+            notices.append(
+                f"{upload.mapping.label}: {conflict_count} duplicate student row(s) had different scores; "
+                "the first nonblank score was kept."
+            )
+
+    # The largest deduplicated subject roster is the class roster. Keep the
+    # original subject order when two subjects have the same number of students.
+    roster_upload = max(cleaned_uploads, key=lambda item: len(item.students))
+    roster = roster_upload.students
+    aligned_uploads: list[SubjectUpload] = []
+
+    for upload in cleaned_uploads:
         if upload is roster_upload:
             aligned_uploads.append(upload)
             continue
