@@ -846,11 +846,65 @@ def fill_merge_fields(
 
         return row_pattern.sub(repair_row, content)
 
+    def apply_reference_table_style(content: bytes) -> bytes:
+        """Match the navy headers in the approved PDFs instead of the old pink Word theme."""
+        table_properties = re.compile(rb"<w:tblPr\b[^>]*>.*?</w:tblPr>", re.DOTALL)
+
+        def use_grid_style(match: re.Match[bytes]) -> bytes:
+            properties = match.group(0)
+            if b"<w:tblStyle" in properties:
+                return re.sub(
+                    rb'<w:tblStyle\b([^>]*w:val=")[^"]*("[^>]*/>)',
+                    rb'\g<1>TableGrid\2', properties, count=1,
+                )
+            return re.sub(
+                rb"(<w:tblPr\b[^>]*>)",
+                rb'\1<w:tblStyle w:val="TableGrid"/>',
+                properties, count=1,
+            )
+
+        content = table_properties.sub(use_grid_style, content)
+        cell_pattern = re.compile(rb"<w:tc\b[^>]*>.*?</w:tc>", re.DOTALL)
+        shade_pattern = re.compile(rb"<w:shd\b[^>]*>")
+        run_pattern = re.compile(rb"<w:r\b[^>]*>.*?</w:r>", re.DOTALL)
+
+        def style_cell(match: re.Match[bytes]) -> bytes:
+            cell = match.group(0)
+            target_fills = (b'w:fill="F2DBDB"', b'w:fill="DAEEF3"', b'w:fill="002060"')
+            if not any(fill in cell for fill in target_fills):
+                return cell
+
+            def recolor_shading(shade: re.Match[bytes]) -> bytes:
+                value = shade.group(0)
+                value = re.sub(rb'\s+w:themeFill="[^"]*"', b"", value)
+                value = re.sub(rb'\s+w:themeFillTint="[^"]*"', b"", value)
+                for fill in target_fills:
+                    value = value.replace(fill, b'w:fill="002060"')
+                return value
+
+            cell = shade_pattern.sub(recolor_shading, cell)
+
+            def white_text(run: re.Match[bytes]) -> bytes:
+                value = run.group(0)
+                color = b'<w:color w:val="FFFFFF"/>'
+                if re.search(rb"<w:rPr\b[^>]*/>", value):
+                    return re.sub(rb"<w:rPr\b[^>]*/>", b"<w:rPr>" + color + b"</w:rPr>", value, count=1)
+                if re.search(rb"<w:rPr\b[^>]*>", value):
+                    if re.search(rb"<w:color\b[^>]*/>", value):
+                        return re.sub(rb"<w:color\b[^>]*/>", color, value, count=1)
+                    return re.sub(rb"(<w:rPr\b[^>]*>)", rb"\1" + color, value, count=1)
+                return re.sub(rb"(<w:r\b[^>]*>)", rb"\1" + b"<w:rPr>" + color + b"</w:rPr>", value, count=1)
+
+            return run_pattern.sub(white_text, cell)
+
+        return cell_pattern.sub(style_cell, content)
+
     parts = template_parts or read_docx_template_parts(template_path)
     with zipfile.ZipFile(output_path, "w", zipfile.ZIP_DEFLATED, compresslevel=1) as destination:
         for info, original_content in parts:
             content = original_content
             if info.filename == "word/document.xml":
+                content = apply_reference_table_style(content)
                 content = fix_new_report_fields(content)
                 content = field_pattern.sub(replace_field, content)
                 content = content.replace(b">Fourth</w:t>", f">{quarter_names[period]}</w:t>".encode("utf-8"))
