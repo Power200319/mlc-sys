@@ -1408,7 +1408,6 @@ def build_report_uploads_from_scoring_workbook(
         score_columns: dict[str, int] = {}
         for subject in config.subjects:
             column = column_index_from_string(subject.target_score_column) - 1
-            letter_column = column_index_from_string(subject.target_letter_column) - 1
             if not header_matches(
                 header[column] if column < len(header) else None,
                 (subject.label, subject.source_subject, *subject.source_aliases),
@@ -1417,14 +1416,38 @@ def build_report_uploads_from_scoring_workbook(
                     f"{sheet_name}!{subject.target_score_column}13 is labeled "
                     f"{header[column] if column < len(header) else None!r}, not {subject.label!r}."
                 )
-            if not header_matches(
-                header[letter_column] if letter_column < len(header) else None,
-                (subject.label, subject.source_subject, *subject.source_aliases),
-            ):
-                raise ProcessingError(
-                    f"{sheet_name}!{subject.target_letter_column}13 is not the letter-grade column for {subject.label}."
-                )
             score_columns[subject.key] = column
+
+        # Find grade columns from the workbook's own Khmer/English condition
+        # section headers. Older valid scoring copies can shift this block.
+        condition_starts: dict[str, int] = {}
+        for column, value in enumerate(credit_header):
+            label = normalise(value)
+            if label == "khcondition":
+                condition_starts["khmer"] = column
+            elif label == "engcondition":
+                condition_starts["english"] = column
+        if not {"khmer", "english"}.issubset(condition_starts):
+            raise ProcessingError(f"{sheet_name}: subject letter-grade sections are missing.")
+        khmer_keys, english_keys = report_subject_groups(config)
+        grade_columns: dict[str, int] = {}
+        for group, keys, start in (
+            ("khmer", khmer_keys, condition_starts["khmer"]),
+            ("english", english_keys, condition_starts["english"]),
+        ):
+            subjects = [subject for subject in config.subjects if subject.key in keys]
+            for offset, subject in enumerate(subjects):
+                column = start + offset
+                if not header_matches(
+                    header[column] if column < len(header) else None,
+                    (subject.label, subject.source_subject, *subject.source_aliases),
+                    allow_combined=True,
+                ):
+                    raise ProcessingError(
+                        f"{sheet_name} letter-grade column {column + 1} does not map to "
+                        f"{subject.label} in the {group} section."
+                    )
+                grade_columns[subject.key] = column
 
         attendance_labels = {
             "totalschoolday": "days",
@@ -1444,7 +1467,6 @@ def build_report_uploads_from_scoring_workbook(
         if not required_attendance.issubset(attendance_columns):
             raise ProcessingError(f"{sheet_name}: attendance headers are missing from the scoring workbook.")
 
-        khmer_keys, english_keys = report_subject_groups(config)
         credit_starts: dict[str, int] = {}
         for column, value in enumerate(credit_header):
             label = normalise(value)
@@ -1599,9 +1621,9 @@ def build_report_uploads_from_scoring_workbook(
                 column = overall_labels.get(source_key)
                 card_fields[target_key] = summary_value(row_values, "overall", source_key) if column is not None else ""
             for subject in config.subjects:
-                letter_column = column_index_from_string(subject.target_letter_column) - 1
                 card_fields[f"SUBJECT_{subject.key}_GRADE"] = display_value(
-                    row_values[letter_column] if letter_column < len(row_values) else None
+                    row_values[grade_columns[subject.key]]
+                    if grade_columns[subject.key] < len(row_values) else None
                 )
             for subject in config.subjects:
                 score_column = score_columns[subject.key]
