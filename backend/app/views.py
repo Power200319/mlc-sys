@@ -5,9 +5,15 @@ from django.views.decorators.http import require_GET, require_POST
 import logging
 import os
 
-from .grade_config import get_available_grades, get_grade_label
+from .grade_config import get_available_grades, get_grade_label, load_grade_config
 from .early_years import consume_early_years_output, early_years_profiles, process_early_years as process_early_years_workbook
-from .services import ProcessingError, consume_output, generate_reports_for_job, process_gradebooks
+from .services import (
+    ProcessingError,
+    consume_output,
+    generate_reports_for_job,
+    generate_reports_from_scoring_upload,
+    process_gradebooks,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -29,6 +35,19 @@ def grades(request):
             for g in get_available_grades()
         ],
     })
+
+
+@require_GET
+def report_options(request):
+    try:
+        grade = int(request.GET.get("grade", "1"))
+        config = load_grade_config(grade)
+        return JsonResponse({
+            "periods": list(config.periods),
+            "branches": [{"value": name, "label": name} for name in config.report_branches],
+        })
+    except (TypeError, ValueError, FileNotFoundError) as error:
+        return JsonResponse({"error": str(error) or "Choose a supported grade."}, status=400)
 
 
 @require_GET
@@ -91,9 +110,22 @@ def generate_reports(request):
     except (TypeError, ValueError):
         grade = 6
     try:
+        job_id = request.POST.get("job_id", "")
+        scoring_workbook = request.FILES.get("scoring_workbook")
+        if not job_id:
+            return JsonResponse(
+                generate_reports_from_scoring_upload(
+                    scoring_workbook,
+                    grade,
+                    request.POST.get("period", ""),
+                    request.POST.get("academic_year", ""),
+                    request.POST.get("branch", ""),
+                ),
+                status=201,
+            )
         return JsonResponse(
             generate_reports_for_job(
-                request.POST.get("job_id", ""), grade, request.POST.get("branch", "")
+                job_id, grade, request.POST.get("branch", ""), scoring_workbook
             ),
             status=201,
         )

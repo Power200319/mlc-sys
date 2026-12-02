@@ -1,5 +1,5 @@
 import { useState, useCallback, useEffect } from 'react'
-import type { Result, GradeOption, Output } from '../../../types'
+import type { Result, GradeOption, Output, BranchOption } from '../../../types'
 import { printPackages } from '../../../utils/helpers'
 import { useFileSelection, useProcessing } from '../../../hooks'
 import { Header } from '../Header'
@@ -16,9 +16,16 @@ import './App.css'
 
 const App = () => {
   const [workflow, setWorkflow] = useState<'gradebook' | 'early-years'>('gradebook')
+  const [inputMode, setInputMode] = useState<'e-grade' | 'scoring'>('e-grade')
   const [printStage, setPrintStage] = useState('P1')
   const [grade, setGrade] = useState(6)
   const [grades, setGrades] = useState<GradeOption[]>([])
+  const [reportPeriods, setReportPeriods] = useState<string[]>(['Q1', 'Q3'])
+  const [reportBranches, setReportBranches] = useState<BranchOption[]>([{ value: 'PL', label: 'PL' }])
+  const [directPeriod, setDirectPeriod] = useState('Q1')
+  const [directBranch, setDirectBranch] = useState('PL')
+  const [academicYear, setAcademicYear] = useState('2026-2027')
+  const [directScoringFile, setDirectScoringFile] = useState<File | null>(null)
   const [scoringWorkbook, setScoringWorkbook] = useState<File | null>(null)
   const [generatingReports, setGeneratingReports] = useState(false)
 
@@ -44,6 +51,27 @@ const App = () => {
     fetchGrades()
   }, [])
 
+  useEffect(() => {
+    const fetchReportOptions = async () => {
+      try {
+        const apiBase = import.meta.env.VITE_API_BASE_URL || ''
+        const response = await fetch(`${apiBase}/api/report-options/?grade=${grade}`)
+        const data = await response.json()
+        if (response.ok) {
+          const periods = (data.periods || []).filter((period: string) => period === 'Q1' || period === 'Q3')
+          const branches = data.branches || []
+          setReportPeriods(periods)
+          setReportBranches(branches)
+          setDirectPeriod((previous) => periods.includes(previous) ? previous : periods[0] || 'Q1')
+          setDirectBranch((previous) => branches.some((branch: BranchOption) => branch.value === previous) ? previous : branches[0]?.value || '')
+        }
+      } catch {
+        // Defaults keep PL Q1 available while the API is offline.
+      }
+    }
+    fetchReportOptions()
+  }, [grade])
+
   const handleAddFiles = useCallback(
     (incoming?: FileList | File[]) => {
       const result = addFiles(incoming)
@@ -65,6 +93,15 @@ const App = () => {
     setPrintStage(stage)
     reset()
   }, [reset])
+
+  const handleInputModeChange = (mode: 'e-grade' | 'scoring') => {
+    setInputMode(mode)
+    clearAllFiles()
+    setScoringWorkbook(null)
+    setDirectScoringFile(null)
+    setError('')
+    reset()
+  }
 
   const processGradebooks = async () => {
     if (!files.length) {
@@ -109,7 +146,7 @@ const App = () => {
     }
   }
 
-  const generateReports = async (branch: string) => {
+  const generateReports = async (branch: string, reviewedScoringWorkbook: File) => {
     if (!result) return
     setGeneratingReports(true)
     setError('')
@@ -117,6 +154,7 @@ const App = () => {
     data.append('job_id', result.job_id)
     data.append('grade', String(result.grade))
     data.append('branch', branch)
+    data.append('scoring_workbook', reviewedScoringWorkbook)
     try {
       const apiBase = import.meta.env.VITE_API_BASE_URL || ''
       const response = await fetch(`${apiBase}/api/generate-reports/`, { method: 'POST', body: data })
@@ -127,6 +165,53 @@ const App = () => {
         warnings: [...result.warnings, ...(payload.warnings || [])],
         outputs: { ...result.outputs, report_cards: payload.report_cards as Output },
       })
+    } catch (requestError) {
+      setError(requestError instanceof Error ? requestError.message : 'Student card generation failed.')
+    } finally {
+      setGeneratingReports(false)
+    }
+  }
+
+  const generateDirectReports = async () => {
+    if (!directScoringFile) {
+      setError('Choose your existing .xlsm scoring workbook first.')
+      return
+    }
+    if (!academicYear.trim()) {
+      setError('Enter the academic year shown on the report card.')
+      return
+    }
+    setGeneratingReports(true)
+    setError('')
+    const data = new FormData()
+    data.append('grade', String(grade))
+    data.append('period', directPeriod)
+    data.append('branch', directBranch)
+    data.append('academic_year', academicYear.trim())
+    data.append('scoring_workbook', directScoringFile)
+    try {
+      const apiBase = import.meta.env.VITE_API_BASE_URL || ''
+      const response = await fetch(`${apiBase}/api/generate-reports/`, { method: 'POST', body: data })
+      const payload = await response.json()
+      if (!response.ok) throw new Error(payload.error || 'Student card generation failed.')
+      const directResult: Result = {
+        job_id: payload.job_id,
+        print_stage: directPeriod === 'Q3' ? 'P3' : 'P1',
+        period: directPeriod,
+        grade,
+        grade_label: payload.grade_label,
+        report_branches: payload.report_branches,
+        print_label: `Report Cards ${directPeriod}`,
+        student_count: payload.student_count,
+        populated_students: payload.student_count,
+        subjects: payload.subjects || [],
+        warnings: payload.warnings || [],
+        outputs: {
+          scoring: { available: false },
+          report_cards: payload.report_cards as Output,
+        },
+      }
+      finishProcessing(true, directResult)
     } catch (requestError) {
       setError(requestError instanceof Error ? requestError.message : 'Student card generation failed.')
     } finally {
@@ -149,7 +234,11 @@ const App = () => {
               grades={grades}
               disabled={processing}
             />
-            <PackageSelector selectedValue={printStage} onChange={handlePrintStageChange} disabled={processing} />
+            <div className="input-mode-picker" role="group" aria-label="Choose input type">
+              <button type="button" className={inputMode === 'e-grade' ? 'active' : ''} onClick={() => handleInputModeChange('e-grade')} disabled={processing || generatingReports}>E-Gradebooks</button>
+              <button type="button" className={inputMode === 'scoring' ? 'active' : ''} onClick={() => handleInputModeChange('scoring')} disabled={processing || generatingReports}>Existing Scoring</button>
+            </div>
+            {inputMode === 'e-grade' && <PackageSelector selectedValue={printStage} onChange={handlePrintStageChange} disabled={processing} />}
 
             <div className="sidebar-footer">
               <p className="sidebar-hint">Select grade and print package to begin</p>
@@ -159,12 +248,12 @@ const App = () => {
           <section className="content" aria-labelledby="content-title">
             <header className="content-header">
               <h2 id="content-title">
-                {selectedPackage.label}: {selectedPackage.subtitle}
+                {inputMode === 'e-grade' ? `${selectedPackage.label}: ${selectedPackage.subtitle}` : 'Generate Report Cards from Scoring'}
               </h2>
-              <p className="content-description">{selectedPackage.description}</p>
+              <p className="content-description">{inputMode === 'e-grade' ? selectedPackage.description : 'Already have a reviewed scoring workbook? Upload it here to create report cards directly without uploading E-Gradebooks.'}</p>
             </header>
 
-            {selectedPackage.requiresScoring && (
+            {inputMode === 'e-grade' && selectedPackage.requiresScoring && (
               <ScoringWorkbookUpload
                 file={scoringWorkbook}
                 onChange={handleScoringChange}
@@ -173,25 +262,50 @@ const App = () => {
               />
             )}
 
-            <FileDropZone
+            {inputMode === 'e-grade' && <FileDropZone
               files={files}
               onAddFiles={handleAddFiles}
               onRemoveFile={removeFile}
               onClearAll={clearAllFiles}
               disabled={processing}
-            />
+            />}
+
+            {inputMode === 'scoring' && <section className="direct-report-form" aria-label="Generate from existing scoring workbook">
+              <label htmlFor="direct-period">Quarter</label>
+              <select id="direct-period" value={directPeriod} onChange={(event) => setDirectPeriod(event.target.value)} disabled={generatingReports}>
+                {reportPeriods.map((period) => <option key={period} value={period}>{period}</option>)}
+              </select>
+              <label htmlFor="direct-branch">Branch</label>
+              <select id="direct-branch" value={directBranch} onChange={(event) => setDirectBranch(event.target.value)} disabled={generatingReports || reportBranches.length === 0}>
+                {reportBranches.map((branch) => <option key={branch.value} value={branch.value}>{branch.label}</option>)}
+              </select>
+              <label htmlFor="academic-year">Academic Year</label>
+              <input id="academic-year" value={academicYear} onChange={(event) => setAcademicYear(event.target.value)} placeholder="2026-2027" disabled={generatingReports} />
+              <label htmlFor="direct-scoring-file">Scoring Workbook (.xlsm)</label>
+              <input id="direct-scoring-file" type="file" accept=".xlsm,application/vnd.ms-excel.sheet.macroEnabled.12" disabled={generatingReports} onChange={(event) => {
+                const file = event.currentTarget.files?.[0] || null
+                setDirectScoringFile(file && file.name.toLowerCase().endsWith('.xlsm') ? file : null)
+                event.currentTarget.value = ''
+                setError('')
+              }} />
+              <span className="direct-report-file-name">Scores and credits are read from this workbook. Saved Excel results are used when available; missing formula results are filled from the scoring marks and credit scale.</span>
+              {directScoringFile && <span className="direct-report-file-name">Selected: {directScoringFile.name}</span>}
+              <button type="button" className="btn btn-primary" onClick={generateDirectReports} disabled={generatingReports || !directScoringFile || !directBranch || !academicYear.trim()}>
+                {generatingReports ? 'Generating Student Cards…' : 'Generate Report Cards'}
+              </button>
+            </section>}
 
             {error && <Alert type="error" message={error} />}
 
-            <ActionBar
+            {inputMode === 'e-grade' && <ActionBar
               onProcess={processGradebooks}
               processing={processing}
               progress={progress}
               disabled={!files.length}
               label={selectedPackage.label}
-            />
+            />}
 
-            {result && <ResultSection result={result} onGenerateReports={result.print_stage === 'P1' || result.print_stage === 'P3' ? generateReports : undefined} generatingReports={generatingReports} />}
+            {result && <ResultSection key={result.job_id} result={result} onGenerateReports={result.print_stage === 'P1' || result.print_stage === 'P3' ? generateReports : undefined} generatingReports={generatingReports} />}
           </section>
         </div>
       </main>

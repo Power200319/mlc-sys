@@ -1,11 +1,11 @@
-import { useEffect, useState } from 'react'
+import { useState } from 'react'
 import type { Result } from '../../../types'
 import { Card, CardHeader, CardBody } from '../../ui'
 import './ResultSection.css'
 
 export interface ResultSectionProps {
   result: Result
-  onGenerateReports?: (branch: string) => void
+  onGenerateReports?: (branch: string, scoringWorkbook: File) => void
   generatingReports?: boolean
 }
 
@@ -13,9 +13,7 @@ export const ResultSection = ({ result, onGenerateReports, generatingReports = f
   const branches = result.report_branches || []
   const [branchPickerOpen, setBranchPickerOpen] = useState(false)
   const [selectedBranch, setSelectedBranch] = useState(branches[0]?.value || '')
-  useEffect(() => {
-    setSelectedBranch(branches[0]?.value || '')
-  }, [result.job_id, result.report_branches])
+  const [reviewedScoringWorkbook, setReviewedScoringWorkbook] = useState<File | null>(null)
 
   const scoringOutput = result.outputs.scoring
   const reportOutput = result.outputs.report_cards
@@ -103,10 +101,10 @@ export const ResultSection = ({ result, onGenerateReports, generatingReports = f
                 <button
                   className="btn btn-secondary btn-sm"
                   type="button"
-                  onClick={() => onGenerateReports(reportOutput.branch || selectedBranch)}
+                  onClick={() => setBranchPickerOpen((open) => !open)}
                   disabled={generatingReports}
                 >
-                  {generatingReports ? 'Generating with current template…' : 'Regenerate with current template'}
+                  {generatingReports ? 'Generating with reviewed scoring…' : 'Generate again with reviewed scoring'}
                 </button>
               )}
             </>
@@ -126,7 +124,7 @@ export const ResultSection = ({ result, onGenerateReports, generatingReports = f
               </button>}
             </div>
           )}
-          {onGenerateReports && branchPickerOpen && !reportOutput.available && (
+          {onGenerateReports && branchPickerOpen && (
             <div className="report-branch-picker">
               <label htmlFor="report-branch">Select branch for student cards</label>
               <span className="report-branch-template-hint">
@@ -140,14 +138,29 @@ export const ResultSection = ({ result, onGenerateReports, generatingReports = f
               >
                 {branches.map((branch) => <option key={branch.value} value={branch.value}>{branch.label}</option>)}
               </select>
+              <label htmlFor="reviewed-scoring-workbook">Upload the scoring workbook you downloaded and reviewed (.xlsm)</label>
+              <input
+                id="reviewed-scoring-workbook"
+                type="file"
+                accept=".xlsm,application/vnd.ms-excel.sheet.macroEnabled.12"
+                onChange={(event) => {
+                  const file = event.currentTarget.files?.[0] || null
+                  setReviewedScoringWorkbook(file && file.name.toLowerCase().endsWith('.xlsm') ? file : null)
+                  event.currentTarget.value = ''
+                }}
+                disabled={generatingReports}
+              />
+              <span className="report-branch-template-hint">
+                {reviewedScoringWorkbook ? `Selected: ${reviewedScoringWorkbook.name}. Saved formula results will be used when present.` : 'Download and select the scoring workbook (.xlsm) to generate cards from its scores and credits.'}
+              </span>
               {branches.length === 0 && <span>No report-card branches are configured for this grade.</span>}
               <div className="report-branch-actions">
                 <button type="button" className="btn btn-secondary btn-sm" onClick={() => setBranchPickerOpen(false)} disabled={generatingReports}>Cancel</button>
                 <button
                   type="button"
                   className="btn btn-primary btn-sm"
-                  onClick={() => onGenerateReports(selectedBranch)}
-                  disabled={generatingReports || !selectedBranch}
+                  onClick={() => reviewedScoringWorkbook && onGenerateReports(selectedBranch, reviewedScoringWorkbook)}
+                  disabled={generatingReports || !selectedBranch || !reviewedScoringWorkbook}
                 >
                   {generatingReports ? 'Generating Student Cards…' : `Generate for ${selectedBranch || 'branch'}`}
                 </button>

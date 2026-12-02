@@ -1,1 +1,85 @@
-/* App component styles - all component styles are now co-located in their respective folders */
+/* App-level workflow mode and direct report form. */
+.input-mode-picker {
+  display: flex;
+  gap: 8px;
+  padding: 6px;
+  margin: 12px 0;
+  background: var(--color-bg);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+}
+
+.input-mode-picker button {
+  flex: 1;
+  min-height: 40px;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--color-text-secondary);
+  font: inherit;
+  font-size: 0.82rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.input-mode-picker button.active {
+  background: var(--color-bg-elevated);
+  color: var(--color-primary);
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.1);
+}
+
+.input-mode-picker button:disabled {
+  cursor: not-allowed;
+  opacity: 0.6;
+}
+
+.direct-report-form {
+  display: grid;
+  grid-template-columns: minmax(120px, 220px) minmax(180px, 1fr);
+  align-items: center;
+  gap: 12px;
+  padding: 20px;
+  margin: 20px 0;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  background: var(--color-bg-elevated);
+}
+
+.direct-report-form label {
+  color: var(--color-text-secondary);
+  font-size: 0.9rem;
+  font-weight: 600;
+}
+
+.direct-report-form select,
+.direct-report-form input:not([type="file"]) {
+  min-height: 42px;
+  padding: 8px 12px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-sm);
+  background: var(--color-bg);
+  color: var(--color-text);
+  font: inherit;
+}
+
+.direct-report-form input[type="file"],
+.direct-report-file-name {
+  grid-column: 2;
+  font-size: 0.85rem;
+}
+
+.direct-report-form .btn {
+  grid-column: 1 / -1;
+}
+
+@media (max-width: 600px) {
+  .direct-report-form {
+    grid-template-columns: 1fr;
+  }
+
+  .direct-report-form input[type="file"],
+  .direct-report-file-name,
+  .direct-report-form .btn {
+    grid-column: 1;
+  }
+}

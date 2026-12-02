@@ -192,6 +192,14 @@
   font: inherit;
 }
 
+.report-branch-picker input[type="file"] {
+  width: 100%;
+  max-width: 480px;
+  padding: 8px 0;
+  color: var(--color-text);
+  font: inherit;
+}
+
 .report-branch-actions {
   display: flex;
   flex-wrap: wrap;

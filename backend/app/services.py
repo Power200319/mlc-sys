@@ -15,7 +15,7 @@ import os
 import gc
 import ctypes
 from copy import copy
-from dataclasses import asdict, dataclass, replace
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
 import re
@@ -74,6 +74,8 @@ class Student:
     group: str
     total: float | None
     comments: tuple[str | None, str | None, str | None]
+    attendance: tuple[str, ...] = ()
+    card_fields: dict[str, str] = field(default_factory=dict)
 
 
 @dataclass
@@ -611,50 +613,8 @@ def report_values(
         uploads_by_key[key].students[student_index].total if key in uploads_by_key else None
         for key in config.subject_score_keys
     ]
-    grades = [config.letter_grade(score) for score in scores]
-    subjects_by_key = {subject.key: subject for subject in config.subjects}
-
-    def weighted_average(keys, score_by_key):
-        weighted_total = 0.0
-        credit_total = 0
-        for key in keys:
-            score = score_by_key.get(key)
-            subject = subjects_by_key.get(key)
-            if score is None or subject is None:
-                continue
-            weighted_total += score * subject.credit
-            credit_total += subject.credit
-        return weighted_total / credit_total if credit_total else None
-
-    score_by_key = dict(zip(config.subject_score_keys, scores))
-    present_scores = [score for score in scores if score is not None]
-    overall = weighted_average(config.subject_score_keys, score_by_key)
-    ranking = []
-    for row in range(class_size):
-        row_score_by_key = {
-            item.mapping.key: item.students[row].total
-            for item in uploads
-            if row < len(item.students)
-        }
-        row_average = weighted_average(config.subject_score_keys, row_score_by_key)
-        if row_average is not None:
-            ranking.append((row_average, row))
-    ranking.sort(key=lambda value: value[0], reverse=True)
-    rank = next((position + 1 for position, (_, row) in enumerate(ranking) if row == student_index), "")
-    earned_credits = sum(
-        s.credit for s in config.subjects
-        if scores[config.subject_score_keys.index(s.key)] is not None and s.key in uploads_by_key
-    )
-    weighted_grade_points = [
-        (config.grade_point(grade), subject.credit)
-        for subject, grade in zip(config.subjects, grades)
-        if grade and subject.key in uploads_by_key and scores[config.subject_score_keys.index(subject.key)] is not None
-    ]
-    gpa_credit_total = sum(credit for _, credit in weighted_grade_points)
-    gpa = (
-        sum(points * credit for points, credit in weighted_grade_points) / gpa_credit_total
-        if gpa_credit_total else None
-    )
+    card_fields = roster_student.card_fields
+    grades = [card_fields.get(f"SUBJECT_{key}_GRADE", "") for key in config.subject_score_keys]
 
     cell_map = config.report_cell_map
     values: dict[str, str] = {
@@ -674,15 +634,12 @@ def report_values(
 
     # The new Q1 Word templates use duplicate F-cell merge fields. Their rows
     # are relabeled at fill time with subject-specific names; supply those here.
-    khmer_keys, english_keys = report_subject_groups(config)
-    english_avg = weighted_average(english_keys, score_by_key)
-    khmer_avg = weighted_average(khmer_keys, score_by_key)
-    values["AVERAGE_ENGLISH"] = f"{english_avg:.2f}" if english_avg is not None else ""
-    values["AVERAGE_KHMER"] = f"{khmer_avg:.2f}" if khmer_avg is not None else ""
-    values["AVERAGE_GRADE_ENGLISH"] = config.letter_grade(english_avg) if english_avg is not None else ""
-    values["AVERAGE_GRADE_KHMER"] = config.letter_grade(khmer_avg) if khmer_avg is not None else ""
-    values["CREDITS_ENGLISH"] = str(sum(s.credit for s in config.subjects if s.key in english_keys and s.key in uploads_by_key and uploads_by_key[s.key].students[student_index].total is not None))
-    values["CREDITS_KHMER"] = str(sum(s.credit for s in config.subjects if s.key in khmer_keys and s.key in uploads_by_key and uploads_by_key[s.key].students[student_index].total is not None))
+    values["AVERAGE_ENGLISH"] = card_fields.get("AVERAGE_ENGLISH", "")
+    values["AVERAGE_KHMER"] = card_fields.get("AVERAGE_KHMER", "")
+    values["AVERAGE_GRADE_ENGLISH"] = card_fields.get("AVERAGE_GRADE_ENGLISH", "")
+    values["AVERAGE_GRADE_KHMER"] = card_fields.get("AVERAGE_GRADE_KHMER", "")
+    values["CREDITS_ENGLISH"] = card_fields.get("CREDITS_ENGLISH", "")
+    values["CREDITS_KHMER"] = card_fields.get("CREDITS_KHMER", "")
 
     # Per-subject score/grade/credit cells
     for idx, (key, score, grade_letter, subject) in enumerate(zip(
@@ -690,52 +647,58 @@ def report_values(
     )):
         values[f"SUBJECT_{key}_SCORE"] = f"{score:.2f}" if score is not None else ""
         values[f"SUBJECT_{key}_GRADE"] = grade_letter if score is not None else ""
-        values[f"SUBJECT_{key}_CREDIT"] = str(subject.credit) if score is not None and key in uploads_by_key else ""
+        values[f"SUBJECT_{key}_CREDIT"] = card_fields.get(f"SUBJECT_{key}_CREDIT", "")
         if score is not None:
             values[f"F{7 + idx}"] = f"{score:.2f}"
             values[f"F{7 + idx + 16}"] = grade_letter
-            values[f"F{7 + idx + 32}"] = str(subject.credit)
+            values[f"F{7 + idx + 32}"] = card_fields.get(f"SUBJECT_{key}_CREDIT", "")
         else:
             values[f"F{7 + idx}"] = ""
             values[f"F{7 + idx + 16}"] = ""
             values[f"F{7 + idx + 32}"] = ""
 
     # Khmer aggregate
-    khmer_present = [score for key, score in score_by_key.items()
-                     if key in khmer_keys and score is not None]
-    values[cell_map.get("khmer_avg", "F90")] = f"{khmer_avg:.2f}" if khmer_avg is not None else ""
-    values[cell_map.get("khmer_grade", "F91")] = config.letter_grade(khmer_avg) if khmer_avg is not None else ""
-    khmer_credits = sum(s.credit for s in config.subjects if s.key in khmer_keys and s.key in uploads_by_key and uploads_by_key[s.key].students[student_index].total is not None)
-    values[cell_map.get("khmer_credits", "F87")] = str(khmer_credits) if khmer_present else ""
+    values[cell_map.get("khmer_avg", "F90")] = card_fields.get("AVERAGE_KHMER", "")
+    values[cell_map.get("khmer_grade", "F91")] = card_fields.get("AVERAGE_GRADE_KHMER", "")
+    values[cell_map.get("khmer_credits", "F87")] = card_fields.get("CREDITS_KHMER", "")
 
     # English aggregate
-    english_present = [score for key, score in score_by_key.items()
-                       if key in english_keys and score is not None]
-    values[cell_map.get("english_avg", "F96")] = f"{english_avg:.2f}" if english_avg is not None else ""
-    values[cell_map.get("english_grade", "F97")] = config.letter_grade(english_avg) if english_avg is not None else ""
-    english_credits = sum(s.credit for s in config.subjects if s.key in english_keys and s.key in uploads_by_key and uploads_by_key[s.key].students[student_index].total is not None)
-    values[cell_map.get("english_credits", "F93")] = str(english_credits) if english_present else ""
+    values[cell_map.get("english_avg", "F96")] = card_fields.get("AVERAGE_ENGLISH", "")
+    values[cell_map.get("english_grade", "F97")] = card_fields.get("AVERAGE_GRADE_ENGLISH", "")
+    values[cell_map.get("english_credits", "F93")] = card_fields.get("CREDITS_ENGLISH", "")
 
     # Totals
-    values[cell_map.get("total_credits", "F99")] = str(earned_credits) if present_scores else ""
-    values[cell_map.get("overall_avg", "F102")] = f"{overall:.2f}" if overall is not None else ""
-    values[cell_map.get("overall_grade", "F103")] = config.letter_grade(overall) if overall is not None else ""
-    values[cell_map.get("gpa", "F104")] = f"{gpa:.2f}" if gpa is not None else ""
-    values[cell_map.get("rank", "F105")] = str(rank)
-    values[cell_map.get("class_size", "F107")] = str(class_size)
+    values[cell_map.get("total_credits", "F99")] = card_fields.get("TOTAL_CREDITS", "")
+    values[cell_map.get("overall_avg", "F102")] = card_fields.get("OVERALL", "")
+    values[cell_map.get("overall_grade", "F103")] = card_fields.get("OVERALL_GRADE", "")
+    values[cell_map.get("gpa", "F104")] = card_fields.get("GPA", "")
+    values[cell_map.get("rank", "F105")] = card_fields.get("RANK", "")
+    values[cell_map.get("class_size", "F107")] = card_fields.get("CLASS_SIZE", str(class_size))
     values.update({
-        "OVERALL_AVERAGE": f"{overall:.2f}" if overall is not None else "",
-        "OVERALL_GRADE": config.letter_grade(overall) if overall is not None else "",
-        "GPA": f"{gpa:.2f}" if gpa is not None else "",
-        "TOTAL_CREDITS": str(earned_credits) if present_scores else "",
-        "RANK": str(rank),
-        "CLASS_SIZE": str(class_size),
+        "OVERALL_AVERAGE": card_fields.get("OVERALL", ""),
+        "OVERALL_GRADE": card_fields.get("OVERALL_GRADE", ""),
+        "GPA": card_fields.get("GPA", ""),
+        "TOTAL_CREDITS": card_fields.get("TOTAL_CREDITS", ""),
+        "RANK": card_fields.get("RANK", ""),
+        "CLASS_SIZE": card_fields.get("CLASS_SIZE", str(class_size)),
     })
 
-    # Attendance
-    for cell in cell_map.get("attendance", []):
-        values[cell] = ""
-    values[cell_map.get("total_school_day", "Total_School_Day")] = ""
+    # Attendance is taken from the same scoring sheet as the student and scores.
+    # Its fixed order is school days, excused, unexcused, total absences, tardy,
+    # and presence percentage.
+    attendance_fields = (
+        "ATTENDANCE_TOTAL_SCHOOL_DAYS",
+        "ATTENDANCE_EXCUSED_ABSENCES",
+        "ATTENDANCE_UNEXCUSED_ABSENCES",
+        "ATTENDANCE_TOTAL_ABSENCES",
+        "ATTENDANCE_TIMES_TARDY",
+        "ATTENDANCE_OVERALL_PRESENCE",
+    )
+    attendance_values = roster_student.attendance or ("", "", "", "", "", "")
+    values.update(dict(zip(attendance_fields, attendance_values)))
+    for cell, value in zip(cell_map.get("attendance", []), attendance_values):
+        values[cell] = value
+    values[cell_map.get("total_school_day", "Total_School_Day")] = attendance_values[0]
 
     return values
 
@@ -850,6 +813,18 @@ def fill_merge_fields(
                 names = [f"AVERAGE_{group.upper()}", f"AVERAGE_GRADE_{group.upper()}", f"CREDITS_{group.upper()}"]
             else:
                 for marker, field in (
+                    ("totalschooldays", "ATTENDANCE_TOTAL_SCHOOL_DAYS"),
+                    ("excusedabsences", "ATTENDANCE_EXCUSED_ABSENCES"),
+                    ("unexcusedabsence", "ATTENDANCE_UNEXCUSED_ABSENCES"),
+                    ("totalabsences", "ATTENDANCE_TOTAL_ABSENCES"),
+                    ("timestardy", "ATTENDANCE_TIMES_TARDY"),
+                    ("overallpresence", "ATTENDANCE_OVERALL_PRESENCE"),
+                ):
+                    if marker in label:
+                        names = [field]
+                        break
+            if not names:
+                for marker, field in (
                     ("overallaverage", "OVERALL_AVERAGE"),
                     ("cumulativelettergrade", "OVERALL_GRADE"), ("gpa", "GPA"),
                     ("creditsearned", "TOTAL_CREDITS"), ("rank", "RANK"),
@@ -921,6 +896,39 @@ def fill_merge_fields(
                                         + new_cell
                                         + row[credit_cell.end():]
                                     )
+            elif names and names[0].startswith("ATTENDANCE_"):
+                cell_pattern = re.compile(rb"<w:tc\b[^>]*>.*?</w:tc>", re.DOTALL)
+                cells = list(cell_pattern.finditer(row))
+                if len(cells) >= 2:
+                    value_cell = cells[-1]
+                    cell = value_cell.group(0)
+                    if not complex_field_pattern.search(cell) and not simple_field_pattern.search(cell):
+                        paragraph_pattern = re.compile(rb"<w:p\b[^>]*>.*?</w:p>", re.DOTALL)
+                        paragraph_match = paragraph_pattern.search(cell)
+                        if paragraph_match:
+                            paragraph = paragraph_match.group(0)
+                            displayed_value = text_pattern.search(paragraph)
+                            paragraph_open = re.match(rb"<w:p\b[^>]*>", paragraph).group(0)
+                            paragraph_properties = re.search(
+                                rb"<w:pPr\b[^>]*/>|<w:pPr\b[^>]*>.*?</w:pPr>",
+                                paragraph,
+                                re.DOTALL,
+                            )
+                            run_properties = re.search(
+                                rb"<w:rPr\b[^>]*/>|<w:rPr\b[^>]*>.*?</w:rPr>",
+                                paragraph,
+                                re.DOTALL,
+                            )
+                            properties = paragraph_properties.group(0) if paragraph_properties else b""
+                            run_props = run_properties.group(0) if run_properties else b""
+                            result_text = displayed_value.group(0) if displayed_value else b"<w:t></w:t>"
+                            simple_field = (
+                                f'<w:fldSimple w:instr=" MERGEFIELD {names[0]} ">'.encode("ascii")
+                                + b"<w:r>" + run_props + result_text + b"</w:r></w:fldSimple>"
+                            )
+                            new_paragraph = paragraph_open + properties + simple_field + b"</w:p>"
+                            new_cell = cell[:paragraph_match.start()] + new_paragraph + cell[paragraph_match.end():]
+                            row = row[:value_cell.start()] + new_cell + row[value_cell.end():]
             return row
 
         return row_pattern.sub(repair_row, content)
@@ -1346,6 +1354,382 @@ def build_subject_uploads(path: Path, filename: str, grade: int = 6) -> list[Sub
         workbook.close()
 
 
+def build_report_uploads_from_scoring_workbook(
+    workbook_path: Path,
+    grade: int,
+    period: str,
+) -> list[SubjectUpload]:
+    """Read card inputs from the generated scoring workbook, the report source of truth."""
+    config = load_grade_config(grade)
+    sheet_name = config.period_sheets.get(period)
+    if not sheet_name:
+        raise ProcessingError(f"The scoring workbook has no sheet configured for {period}.")
+
+    workbook = load_workbook(workbook_path, read_only=True, data_only=True, keep_vba=True)
+    try:
+        if sheet_name not in workbook.sheetnames:
+            raise ProcessingError(f"The scoring workbook is missing the {sheet_name} sheet.")
+        sheet = workbook[sheet_name]
+        header = next(sheet.iter_rows(min_row=13, max_row=13, values_only=True), ())
+        credit_header = next(sheet.iter_rows(min_row=12, max_row=12, values_only=True), ())
+        credit_values = next(sheet.iter_rows(min_row=14, max_row=14, values_only=True), ())
+
+        def normalise(value: Any) -> str:
+            return "".join(character for character in str(value or "").casefold() if character.isalnum())
+
+        def header_matches(actual_value: Any, expected_names, *, allow_combined: bool = False) -> bool:
+            actual = normalise(actual_value)
+            expected = {
+                normalise(name)
+                for name in expected_names
+                if name
+            }
+            return actual in expected or (
+                allow_combined and any(len(candidate) >= 5 and candidate in actual for candidate in expected)
+            )
+
+        identity_fields = {
+            "number": {"n", "no", "nº", "number"},
+            "english_name": {"fullname"},
+            "khmer_name": {"fullnameinkhmer"},
+            "sex": {"sex"},
+            "student_id": {"id"},
+            "group": {"group"},
+        }
+        identity_columns: dict[str, int] = {}
+        for index, value in enumerate(header):
+            label = normalise(value)
+            for field, expected in identity_fields.items():
+                if label in expected and field not in identity_columns:
+                    identity_columns[field] = index
+        if not set(identity_fields).issubset(identity_columns):
+            raise ProcessingError(f"{sheet_name}: student identity headers are incomplete.")
+
+        score_columns: dict[str, int] = {}
+        for subject in config.subjects:
+            column = column_index_from_string(subject.target_score_column) - 1
+            letter_column = column_index_from_string(subject.target_letter_column) - 1
+            if not header_matches(
+                header[column] if column < len(header) else None,
+                (subject.label, subject.source_subject, *subject.source_aliases),
+            ):
+                raise ProcessingError(
+                    f"{sheet_name}!{subject.target_score_column}13 is labeled "
+                    f"{header[column] if column < len(header) else None!r}, not {subject.label!r}."
+                )
+            if not header_matches(
+                header[letter_column] if letter_column < len(header) else None,
+                (subject.label, subject.source_subject, *subject.source_aliases),
+            ):
+                raise ProcessingError(
+                    f"{sheet_name}!{subject.target_letter_column}13 is not the letter-grade column for {subject.label}."
+                )
+            score_columns[subject.key] = column
+
+        attendance_labels = {
+            "totalschoolday": "days",
+            "totaltardiness": "tardiness",
+            "totalunexused": "unexcused",
+            "totalexuse": "excused",
+            "totalabsence": "absences",
+            "overallpresence": "presence",
+        }
+        attendance_columns: dict[str, int] = {}
+        for column, value in enumerate(header):
+            label = normalise(value)
+            for expected, key in attendance_labels.items():
+                if label == expected:
+                    attendance_columns[key] = column
+        required_attendance = {"tardiness", "unexcused", "excused"}
+        if not required_attendance.issubset(attendance_columns):
+            raise ProcessingError(f"{sheet_name}: attendance headers are missing from the scoring workbook.")
+
+        khmer_keys, english_keys = report_subject_groups(config)
+        credit_starts: dict[str, int] = {}
+        for column, value in enumerate(credit_header):
+            label = normalise(value)
+            if label == "khcredit":
+                credit_starts["khmer"] = column
+            elif label == "engcredit":
+                credit_starts["english"] = column
+        if not {"khmer", "english"}.issubset(credit_starts):
+            raise ProcessingError(f"{sheet_name}: credit headers are missing from the scoring workbook.")
+
+        actual_credits: dict[str, int | float] = {}
+        for group, keys, start in (
+            ("khmer", khmer_keys, credit_starts["khmer"]),
+            ("english", english_keys, credit_starts["english"]),
+        ):
+            subjects = [subject for subject in config.subjects if subject.key in keys]
+            for offset, subject in enumerate(subjects):
+                column = start + offset
+                if not header_matches(
+                    header[column] if column < len(header) else None,
+                    (subject.label, subject.source_subject, *subject.source_aliases),
+                    allow_combined=True,
+                ):
+                    raise ProcessingError(
+                        f"{sheet_name} credit column {column + 1} does not map to "
+                        f"{subject.label} in the {group} credit section."
+                    )
+                credit = credit_values[column] if column < len(credit_values) else None
+                if not isinstance(credit, (int, float)) or credit < 0:
+                    raise ProcessingError(
+                        f"{sheet_name} row 14, column {column + 1} has an invalid "
+                        f"credit for {subject.label}."
+                    )
+                actual_credits[subject.key] = credit
+
+        # Report card summaries come from the scoring workbook's calculated
+        # cells. Locate each total section by its visible row-12 marker and
+        # row-13 labels, so the same mapping works across G1-G9 layouts.
+        summary_sections: dict[str, dict[str, int]] = {}
+        section_markers = {"khgrandtotal": "khmer", "enggrandtotal": "english", "grandtotal": "overall"}
+        section_starts = [
+            (column, section_markers[normalise(value)])
+            for column, value in enumerate(credit_header)
+            if normalise(value) in section_markers
+        ]
+        for index, (start, section_name) in enumerate(section_starts):
+            end = section_starts[index + 1][0] if index + 1 < len(section_starts) else len(header)
+            labels: dict[str, int] = {}
+            for column in range(start, min(end, len(header))):
+                label = normalise(header[column])
+                if label == "overallscoreaverage":
+                    labels["average"] = column
+                elif label == "accumulativelettergrade":
+                    labels["letter"] = column
+                elif label == "gpa":
+                    labels["gpa"] = column
+                elif label == "totalcredit":
+                    labels["credits"] = column
+                elif label == "rank":
+                    labels["rank"] = column
+                elif label == "count":
+                    labels["class_size"] = column
+            summary_sections[section_name] = labels
+        if not {"khmer", "english", "overall"}.issubset(summary_sections):
+            raise ProcessingError(f"{sheet_name}: report average sections are missing from the scoring workbook.")
+
+        def display_value(value: Any, *, percentage: bool = False) -> str:
+            if value in (None, ""):
+                return ""
+            if percentage and isinstance(value, (int, float)):
+                return f"{value * 100:.0f}%" if abs(value) <= 1 else f"{value:.0f}%"
+            if isinstance(value, float) and value.is_integer():
+                return str(int(value))
+            return str(value).strip()
+
+        def summary_value(row_values: tuple[Any, ...], section: str, key: str) -> str:
+            column = summary_sections.get(section, {}).get(key)
+            if column is None or column >= len(row_values):
+                return ""
+            value = row_values[column]
+            if key in {"average", "gpa"} and isinstance(value, (int, float)):
+                return f"{value:.2f}"
+            return display_value(value)
+
+        def read_score(row_values: tuple[Any, ...], key: str, student_name: Any) -> float | None:
+            column = score_columns[key]
+            value = row_values[column] if column < len(row_values) else None
+            if value in (None, ""):
+                return None
+            if isinstance(value, (int, float)):
+                return float(value)
+            try:
+                return float(str(value).replace(",", "").strip())
+            except ValueError as error:
+                subject_column = config.subjects[config.subject_score_keys.index(key)].target_score_column
+                raise ProcessingError(
+                    f"{sheet_name}!{subject_column} contains a non-numeric score for {student_name}."
+                ) from error
+
+        students: list[Student] = []
+        scores_by_key: dict[str, list[float | None]] = {subject.key: [] for subject in config.subjects}
+        first_student_row = 15
+        for row_number, row_values in enumerate(
+            sheet.iter_rows(min_row=first_student_row, values_only=True),
+            start=first_student_row,
+        ):
+            name_index = identity_columns["english_name"]
+            name = row_values[name_index] if name_index < len(row_values) else None
+            if name in (None, ""):
+                continue
+            def identity_value(field: str):
+                index = identity_columns[field]
+                return row_values[index] if index < len(row_values) else None
+
+            number = identity_value("number")
+            if not isinstance(number, int):
+                number = int(number) if isinstance(number, float) and number.is_integer() else None
+
+            def numeric_attendance(key: str) -> float | None:
+                column = attendance_columns.get(key)
+                value = row_values[column] if column is not None and column < len(row_values) else None
+                return float(value) if isinstance(value, (int, float)) else None
+
+            days = numeric_attendance("days")
+            excused = numeric_attendance("excused")
+            unexcused = numeric_attendance("unexcused")
+            tardiness = numeric_attendance("tardiness")
+            total_absences = numeric_attendance("absences")
+            presence_column = attendance_columns.get("presence")
+            presence_value = row_values[presence_column] if presence_column is not None and presence_column < len(row_values) else None
+            attendance_values = (
+                display_value(days), display_value(excused), display_value(unexcused),
+                display_value(total_absences), display_value(tardiness),
+                display_value(presence_value, percentage=True),
+            )
+            card_fields: dict[str, str] = {}
+            for section, prefix in (("khmer", "AVERAGE_KHMER"), ("english", "AVERAGE_ENGLISH"), ("overall", "OVERALL")):
+                labels = summary_sections[section]
+                if "average" in labels:
+                    card_fields[prefix] = summary_value(row_values, section, "average")
+                if "letter" in labels:
+                    key = "OVERALL_GRADE" if section == "overall" else f"AVERAGE_GRADE_{section.upper()}"
+                    card_fields[key] = display_value(row_values[labels["letter"]]) if labels["letter"] < len(row_values) else ""
+                if "gpa" in labels:
+                    key = "GPA" if section == "overall" else f"GPA_{section.upper()}"
+                    card_fields[key] = summary_value(row_values, section, "gpa")
+                if "credits" in labels:
+                    key = "TOTAL_CREDITS" if section == "overall" else f"CREDITS_{section.upper()}"
+                    card_fields[key] = summary_value(row_values, section, "credits")
+            overall_labels = summary_sections["overall"]
+            for source_key, target_key in (("rank", "RANK"), ("class_size", "CLASS_SIZE")):
+                column = overall_labels.get(source_key)
+                card_fields[target_key] = summary_value(row_values, "overall", source_key) if column is not None else ""
+            for subject in config.subjects:
+                letter_column = column_index_from_string(subject.target_letter_column) - 1
+                card_fields[f"SUBJECT_{subject.key}_GRADE"] = display_value(
+                    row_values[letter_column] if letter_column < len(row_values) else None
+                )
+            for subject in config.subjects:
+                score_column = score_columns[subject.key]
+                card_fields[f"SUBJECT_{subject.key}_CREDIT"] = (
+                    display_value(actual_credits[subject.key])
+                    if score_column < len(row_values) and row_values[score_column] not in (None, "")
+                    else ""
+                )
+            students.append(Student(
+                source_row=row_number,
+                number=number,
+                english_name=str(name).strip(),
+                khmer_name=str(identity_value("khmer_name") or "").strip(),
+                student_id=str(identity_value("student_id") or "").strip(),
+                sex=str(identity_value("sex") or "").strip(),
+                group=str(identity_value("group") or "").strip(),
+                total=None,
+                comments=(None, None, None),
+                attendance=attendance_values,
+                card_fields=card_fields,
+            ))
+            for subject in config.subjects:
+                scores_by_key[subject.key].append(read_score(row_values, subject.key, name))
+        if not students:
+            raise ProcessingError(f"The {sheet_name} scoring sheet has no student rows.")
+
+        # openpyxl does not calculate Excel formulas. Some valid scoring
+        # workbooks have raw marks but no saved formula results. Preserve every
+        # stored Excel result above; fill only missing result cells using the
+        # same score thresholds, credits, and weighted formula as the workbook.
+        def format_result(value: float | None) -> str:
+            return f"{value:.2f}" if value is not None else ""
+
+        def weighted_average(
+            keys: set[str],
+            score_by_key: dict[str, float | None],
+            *,
+            gate_on_first: bool = True,
+        ) -> float | None:
+            # The workbook's Khmer and English average formulas return blank
+            # when the first subject in that section has no mark.
+            ordered = [subject.key for subject in config.subjects if subject.key in keys]
+            if not ordered or (gate_on_first and score_by_key.get(ordered[0]) is None):
+                return None
+            weighted = [
+                (score_by_key[key], actual_credits[key])
+                for key in ordered
+                if score_by_key.get(key) is not None and actual_credits.get(key, 0) > 0
+            ]
+            credit_total = sum(credit for _, credit in weighted)
+            return sum(score * credit for score, credit in weighted) / credit_total if credit_total else None
+
+        def weighted_gpa(keys: set[str], score_by_key: dict[str, float | None]) -> float | None:
+            weighted_points = []
+            for subject in config.subjects:
+                if subject.key not in keys:
+                    continue
+                score = score_by_key.get(subject.key)
+                if score is None:
+                    continue
+                letter = config.letter_grade(score)
+                weighted_points.append((config.grade_point(letter), actual_credits[subject.key]))
+            credit_total = sum(credit for _, credit in weighted_points)
+            return sum(points * credit for points, credit in weighted_points) / credit_total if credit_total else None
+
+        student_scores = [
+            {key: subject_scores[index] for key, subject_scores in scores_by_key.items()}
+            for index in range(len(students))
+        ]
+        khmer_averages = [weighted_average(khmer_keys, scores) for scores in student_scores]
+        english_averages = [weighted_average(english_keys, scores) for scores in student_scores]
+        overall_averages = [
+            weighted_average(set(config.subject_score_keys), scores, gate_on_first=False)
+            for scores in student_scores
+        ]
+        for index, student in enumerate(students):
+            fields = student.card_fields
+            scores = student_scores[index]
+            for subject in config.subjects:
+                score = scores.get(subject.key)
+                grade_key = f"SUBJECT_{subject.key}_GRADE"
+                if score is not None and not fields.get(grade_key):
+                    fields[grade_key] = config.letter_grade(score)
+            averages = (
+                ("AVERAGE_KHMER", "AVERAGE_GRADE_KHMER", "GPA_KHMER", "CREDITS_KHMER", khmer_keys, khmer_averages[index]),
+                ("AVERAGE_ENGLISH", "AVERAGE_GRADE_ENGLISH", "GPA_ENGLISH", "CREDITS_ENGLISH", english_keys, english_averages[index]),
+                ("OVERALL", "OVERALL_GRADE", "GPA", "TOTAL_CREDITS", set(config.subject_score_keys), overall_averages[index]),
+            )
+            for average_key, letter_key, gpa_key, credits_key, subject_keys, average in averages:
+                if not fields.get(average_key) and average is not None:
+                    fields[average_key] = format_result(average)
+                if not fields.get(letter_key) and average is not None:
+                    fields[letter_key] = config.letter_grade(average)
+                if not fields.get(gpa_key):
+                    fields[gpa_key] = format_result(weighted_gpa(subject_keys, scores))
+                if not fields.get(credits_key):
+                    credits = sum(
+                        actual_credits[key] for key in subject_keys
+                        if scores.get(key) is not None
+                    )
+                    fields[credits_key] = str(credits) if credits else ""
+            if not fields.get("CLASS_SIZE"):
+                fields["CLASS_SIZE"] = str(len(students))
+            if not fields.get("RANK") and overall_averages[index] is not None:
+                fields["RANK"] = str(
+                    1 + sum(value > overall_averages[index] for value in overall_averages if value is not None)
+                )
+
+        result: list[SubjectUpload] = []
+        for subject in config.subjects:
+            mapped_subject = replace(subject, credit=actual_credits[subject.key])
+            subject_students = [
+                replace(student, total=score)
+                for student, score in zip(students, scores_by_key[mapped_subject.key])
+            ]
+            result.append(SubjectUpload(
+                filename=workbook_path.name,
+                subject_name=subject.source_subject,
+                teacher_name="",
+                mapping=mapped_subject,
+                source_period=period,
+                students=subject_students,
+            ))
+        return result
+    finally:
+        workbook.close()
+
+
 def print_stages(grade: int = 6) -> dict[str, dict[str, Any]]:
     config = load_grade_config(grade)
     return {
@@ -1367,22 +1751,17 @@ def reports_filename(grade: int = 6) -> str:
     return f"Grade-{config.label.replace(' ', '')}-Student-Report-Cards.zip"
 
 
-def save_report_context(job_dir: Path, uploads: list[SubjectUpload], academic_year: str, period: str, grade: int) -> None:
-    """Keep only the short-lived information required after scoring review."""
+def save_report_context(job_dir: Path, academic_year: str, period: str, grade: int) -> None:
+    """Persist job metadata; student report data is read back from the scoring workbook."""
     payload = {
         "academic_year": academic_year,
         "period": period,
         "grade": grade,
-        "subjects": [
-            {"key": upload.mapping.key, "label": upload.mapping.label, "source_subject": upload.subject_name,
-             "students": [asdict(student) for student in upload.students]}
-            for upload in uploads
-        ],
     }
     (job_dir / "report-context.json").write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
 
 
-def generate_reports_for_job(job_id: str, grade: int, branch: str = "") -> dict[str, Any]:
+def generate_reports_for_job(job_id: str, grade: int, branch: str = "", scoring_workbook=None) -> dict[str, Any]:
     """Generate report cards only after the teacher has reviewed scoring."""
     if not re.fullmatch(r"[0-9a-f]{32}", job_id or ""):
         raise ProcessingError("Scoring review session was not found.")
@@ -1390,6 +1769,8 @@ def generate_reports_for_job(job_id: str, grade: int, branch: str = "") -> dict[
     context_path = job_dir / "report-context.json"
     if not context_path.exists() or not output_path(job_id, "scoring", grade).exists():
         raise ProcessingError("Scoring review session has expired. Import the gradebooks again.")
+    if not is_scoring_workbook_upload(scoring_workbook):
+        raise ProcessingError("Upload the reviewed scoring workbook (.xlsm) before generating student cards.")
     context = json.loads(context_path.read_text(encoding="utf-8"))
     if context.get("grade") != grade:
         raise ProcessingError("The selected grade does not match this scoring review session.")
@@ -1402,24 +1783,25 @@ def generate_reports_for_job(job_id: str, grade: int, branch: str = "") -> dict[
     if not template_relative_path:
         choices = ", ".join(config.report_branches) or "none"
         raise ProcessingError(f"Unknown report-card branch. Available branch: {choices}.")
-    uploads = [
-        SubjectUpload(
-            "", item["source_subject"], "", config.mapping_by_key[item["key"]], context["period"],
-            [Student(**{**student, "comments": tuple(student["comments"])}) for student in item["students"]],
-        )
-        for item in context["subjects"]
-    ]
     stage = print_stages(grade).get(next((key for key, value in print_stages(grade).items() if value["period"] == period), ""))
     if not stage or not stage["report"]:
         raise ProcessingError("This print package uses the Final Semester sheet after the manual exam; student cards are not generated here.")
     template = Path(settings.BASE_DIR) / template_relative_path
     if not template.exists():
         raise ProcessingError(f"{config.label} has no verified report-card template yet.")
-    # The JSON context duplicates every student's subject data. Release it
-    # before opening LibreOffice, which has the highest memory peak.
+    # Use the workbook the teacher downloaded, reviewed, and uploaded back.
+    # The JSON file supplies job metadata only.
     del context
+    reviewed_path = job_dir / f".reviewed-scoring-{uuid.uuid4().hex}.xlsm"
+    try:
+        with reviewed_path.open("wb") as destination:
+            for chunk in scoring_workbook.chunks():
+                destination.write(chunk)
+        uploads = build_report_uploads_from_scoring_workbook(reviewed_path, grade, period)
+    finally:
+        reviewed_path.unlink(missing_ok=True)
     release_memory()
-    report_card_memory("after-context-load")
+    report_card_memory("after-scoring-workbook-read")
     archive, count, report_format, warning = generate_report_cards(template, job_dir, uploads, academic_year, period, grade)
     return {
         "report_cards": {"available": True, "filename": archive.name, "count": count, "format": report_format,
@@ -1427,6 +1809,58 @@ def generate_reports_for_job(job_id: str, grade: int, branch: str = "") -> dict[
                          "download": f"/api/download/{job_id}/report_cards/"},
         "warnings": [warning] if warning else [],
     }
+
+
+def generate_reports_from_scoring_upload(
+    scoring_workbook,
+    grade: int,
+    period: str,
+    academic_year: str,
+    branch: str,
+) -> dict[str, Any]:
+    """Create report cards directly from an existing, reviewed scoring workbook."""
+    config = load_grade_config(grade)
+    if period not in config.periods:
+        raise ProcessingError(f"Choose one of these quarters: {', '.join(config.periods)}.")
+    if not is_scoring_workbook_upload(scoring_workbook):
+        raise ProcessingError("Choose a valid .xlsm scoring workbook.")
+    if not academic_year.strip():
+        raise ProcessingError("Enter the academic year shown on the report card.")
+    if branch not in config.report_branches:
+        raise ProcessingError("Choose a configured report-card branch for this grade.")
+
+    job_id = uuid.uuid4().hex
+    job_dir = Path(settings.MLCIS_JOB_DIR) / job_id
+    job_dir.mkdir(parents=True, exist_ok=False)
+    saved_workbook = output_path_for_new_job(job_id, grade)
+    try:
+        with saved_workbook.open("wb") as destination:
+            for chunk in scoring_workbook.chunks():
+                destination.write(chunk)
+        save_report_context(job_dir, academic_year.strip(), period, grade)
+        result = generate_reports_for_job(job_id, grade, branch, scoring_workbook)
+        result.update({
+            "job_id": job_id,
+            "grade": grade,
+            "grade_label": config.label,
+            "period": period,
+            "student_count": result["report_cards"]["count"],
+            "subjects": [
+                {"name": subject.label, "source_subject": subject.source_subject, "source_period": period}
+                for subject in config.subjects
+            ],
+            "report_branches": [{"value": name, "label": name} for name in config.report_branches],
+            "warnings": result.get("warnings", []),
+        })
+        return result
+    except Exception:
+        shutil.rmtree(job_dir, ignore_errors=True)
+        raise
+
+
+def output_path_for_new_job(job_id: str, grade: int) -> Path:
+    """Return a scoring output path while a direct-upload job is being created."""
+    return Path(settings.MLCIS_JOB_DIR) / job_id / output_filename(grade)
 
 
 def process_gradebooks(
@@ -1548,12 +1982,12 @@ def process_gradebooks(
             + ". Open those source sheets in Excel, recalculate, save, then upload again."
         )
     warnings.extend(replacements)
-    save_report_context(job_dir, subject_uploads, academic_year, period, grade)
+    save_report_context(job_dir, academic_year, period, grade)
     if stage and not stage["report"]:
         exam_label = "Exam 1" if period == "Q2" else "Exam 2"
         report_reason = f"Enter {exam_label} manually in the downloaded scoring workbook, then recalculate and print the Final Semester sheet."
     else:
-        report_reason = "Review and download the scoring workbook first, then click Generate Student Cards."
+        report_reason = "Download and review the scoring workbook, upload that .xlsm file below, then generate student cards."
     report_output = {"available": False, "reason": report_reason}
     return {
         "job_id": job_id,
