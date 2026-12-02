@@ -767,6 +767,10 @@ def fill_merge_fields(
     )
     instruction_text_pattern = re.compile(rb'(<w:instrText\b[^>]*>)(.*?)(</w:instrText>)', re.DOTALL)
     text_pattern = re.compile(rb'(<w:t\b[^>]*>)(.*?)(</w:t>)', re.DOTALL)
+    simple_field_pattern = re.compile(
+        rb'<w:fldSimple\b(?P<attributes>[^>]*)>(?P<result>.*?)</w:fldSimple>',
+        re.DOTALL,
+    )
 
     def replace_field(match: re.Match[bytes]) -> bytes:
         instruction = b"".join(piece[1] for piece in instruction_text_pattern.findall(match.group("instructions")))
@@ -866,7 +870,58 @@ def fill_merge_fields(
                 instructions = rename_field_instruction(match.group("instructions"), names[cursor])
                 cursor += 1
                 return match.group("begin") + instructions + match.group("separate")
-            return complex_field_pattern.sub(replace_row_field, row)
+            row = complex_field_pattern.sub(replace_row_field, row)
+
+            # Some supplied templates contain literal credit numbers instead
+            # of merge fields. Replace the final cell with a simple field so
+            # credits always come from the scoring profile and blank scores
+            # do not keep a stale printed credit.
+            if key or "scoreaverage" in label:
+                if cursor < len(names):
+                    cell_pattern = re.compile(rb"<w:tc\b[^>]*>.*?</w:tc>", re.DOTALL)
+                    cells = list(cell_pattern.finditer(row))
+                    if len(cells) >= 5:
+                        credit_cell = cells[4]
+                        cell = credit_cell.group(0)
+                        if not complex_field_pattern.search(cell) and not simple_field_pattern.search(cell):
+                            paragraph_pattern = re.compile(rb"<w:p\b[^>]*>.*?</w:p>", re.DOTALL)
+                            paragraph_match = paragraph_pattern.search(cell)
+                            if paragraph_match:
+                                paragraph = paragraph_match.group(0)
+                                displayed_value = text_pattern.search(paragraph)
+                                if displayed_value:
+                                    paragraph_open = re.match(rb"<w:p\b[^>]*>", paragraph).group(0)
+                                    paragraph_properties = re.search(
+                                        rb"<w:pPr\b[^>]*/>|<w:pPr\b[^>]*>.*?</w:pPr>",
+                                        paragraph,
+                                        re.DOTALL,
+                                    )
+                                    run_properties = re.search(
+                                        rb"<w:rPr\b[^>]*/>|<w:rPr\b[^>]*>.*?</w:rPr>",
+                                        paragraph,
+                                        re.DOTALL,
+                                    )
+                                    properties = paragraph_properties.group(0) if paragraph_properties else b""
+                                    run_props = run_properties.group(0) if run_properties else b""
+                                    simple_field = (
+                                        f'<w:fldSimple w:instr=" MERGEFIELD {names[-1]} ">'
+                                        .encode("ascii")
+                                        + b"<w:r>" + run_props
+                                        + displayed_value.group(0)
+                                        + b"</w:r></w:fldSimple>"
+                                    )
+                                    new_paragraph = paragraph_open + properties + simple_field + b"</w:p>"
+                                    new_cell = (
+                                        cell[:paragraph_match.start()]
+                                        + new_paragraph
+                                        + cell[paragraph_match.end():]
+                                    )
+                                    row = (
+                                        row[:credit_cell.start()]
+                                        + new_cell
+                                        + row[credit_cell.end():]
+                                    )
+            return row
 
         return row_pattern.sub(repair_row, content)
 
@@ -931,6 +986,27 @@ def fill_merge_fields(
                 content = apply_reference_table_style(content)
                 content = fix_new_report_fields(content)
                 content = field_pattern.sub(replace_field, content)
+                def replace_simple_field(match: re.Match[bytes]) -> bytes:
+                    instruction_match = re.search(rb'\bw:instr="([^"]*)"', match.group("attributes"))
+                    if not instruction_match:
+                        return match.group(0)
+                    instruction = instruction_match.group(1).decode("utf-8", errors="ignore")
+                    field = re.search(r'MERGEFIELD\s+"?([^"\\ ]+)', instruction)
+                    if not field:
+                        return match.group(0)
+                    replacement = escape(values.get(field.group(1), "")).encode("utf-8")
+                    result, changed = text_pattern.subn(
+                        lambda text: text.group(1) + replacement + text.group(3),
+                        match.group("result"),
+                        count=1,
+                    )
+                    if not changed:
+                        return match.group(0)
+                    return (
+                        b"<w:fldSimple" + match.group("attributes") + b">"
+                        + result + b"</w:fldSimple>"
+                    )
+                content = simple_field_pattern.sub(replace_simple_field, content)
                 content = content.replace(b">Fourth</w:t>", f">{quarter_names[period]}</w:t>".encode("utf-8"))
                 content = re.sub(
                     rb">20\d{2}-20\d{2}</w:t>",
