@@ -13,6 +13,7 @@ import json
 import time
 import os
 import gc
+import ctypes
 from copy import copy
 from dataclasses import asdict, dataclass, replace
 from pathlib import Path
@@ -23,7 +24,6 @@ import subprocess
 import tempfile
 import posixpath
 import xml.etree.ElementTree as ET
-from io import BytesIO
 from xml.sax.saxutils import escape
 
 from django.conf import settings
@@ -36,6 +36,30 @@ from .grade_config import GradeConfig, SubjectMapping, load_grade_config
 
 class ProcessingError(Exception):
     pass
+
+
+def release_memory() -> None:
+    """Collect temporary report data and return free glibc pages to the OS."""
+    gc.collect()
+    try:
+        ctypes.CDLL("libc.so.6").malloc_trim(0)
+    except (AttributeError, OSError):
+        pass
+
+
+def report_card_memory(stage: str) -> None:
+    """Leave compact RSS/cgroup checkpoints in Render logs for OOM diagnosis."""
+    try:
+        with open("/proc/self/status", encoding="ascii") as status_file:
+            rss = next((line.split()[1] for line in status_file if line.startswith("VmRSS:")), "unknown")
+    except OSError:
+        rss = "unknown"
+    try:
+        with open("/sys/fs/cgroup/memory.current", encoding="ascii") as memory_file:
+            cgroup_bytes = int(memory_file.read().strip())
+    except (OSError, ValueError):
+        cgroup_bytes = -1
+    print(f"[report-card-memory] stage={stage} rss_kb={rss} cgroup_bytes={cgroup_bytes}", flush=True)
 
 
 @dataclass
@@ -918,6 +942,7 @@ def convert_word_reports_to_pdf(reports_dir: Path, template_path: Path) -> None:
                     timeout=30, env=process_env,
                 )
             for document in documents:
+                report_card_memory(f"before-lo:{document.name}")
                 profile_dir = Path(tempfile.mkdtemp(prefix="mlcis-libreoffice-"))
                 command = [
                     libreoffice,
@@ -942,6 +967,8 @@ def convert_word_reports_to_pdf(reports_dir: Path, template_path: Path) -> None:
                 # Keep only finished PDFs on disk while the rest are converted.
                 # This limits page-cache pressure on small Render instances.
                 document.unlink(missing_ok=True)
+                release_memory()
+                report_card_memory(f"after-lo:{document.name}")
         finally:
             shutil.rmtree(font_home, ignore_errors=True)
     elif os.name == "nt":
@@ -968,28 +995,16 @@ def apply_report_card_branding(pdf_path: Path, template_path: Path, grade: int) 
         group = "g7-g9"
     else:
         return
-    artwork = template_path.parent / "assets" / f"{group}-branding.png"
+    artwork = template_path.parent / "assets" / f"{group}-branding.pdf"
     if not artwork.is_file():
         return
 
     from pypdf import PdfReader, PdfWriter
-    from reportlab.lib.utils import ImageReader
-    from reportlab.pdfgen.canvas import Canvas
-
-    overlay_buffer = BytesIO()
-    with pdf_path.open("rb") as source_file:
-        reader = PdfReader(source_file)
-        if not reader.pages:
-            return
-        first_page = reader.pages[0]
-        width = float(first_page.mediabox.width)
-        height = float(first_page.mediabox.height)
-        canvas = Canvas(overlay_buffer, pagesize=(width, height), pageCompression=1)
-        canvas.drawImage(ImageReader(str(artwork)), 0, 0, width=width, height=height, mask="auto")
-        canvas.save()
-        overlay_buffer.seek(0)
-        overlay_page = PdfReader(overlay_buffer).pages[0]
+    with artwork.open("rb") as artwork_file, pdf_path.open("rb") as source_file:
+        overlay_page = PdfReader(artwork_file).pages[0]
         writer = PdfWriter(clone_from=source_file)
+        if not writer.pages:
+            return
         for page in writer.pages:
             page.merge_page(overlay_page, over=True)
         temporary_pdf = pdf_path.with_suffix(".branded.pdf")
@@ -1037,13 +1052,17 @@ def generate_report_cards(
     # Release them before LibreOffice starts so Python and Writer do not keep
     # their peaks resident at the same time.
     uploads.clear()
-    gc.collect()
+    release_memory()
+    report_card_memory("before-lo-batch")
     report_format = "PDF"
     conversion_warning = None
     convert_word_reports_to_pdf(reports_dir, template_path)
+    release_memory()
+    report_card_memory("before-pdf-branding")
     for pdf_path in reports_dir.glob("*.pdf"):
         apply_report_card_branding(pdf_path, template_path, grade)
-        gc.collect()
+        release_memory()
+        report_card_memory(f"after-pdf-branding:{pdf_path.name}")
     for docx_path in reports_dir.glob("*.docx"):
         docx_path.unlink()
     config = load_grade_config(grade)
@@ -1171,7 +1190,8 @@ def generate_reports_for_job(job_id: str, grade: int, branch: str = "") -> dict[
     # The JSON context duplicates every student's subject data. Release it
     # before opening LibreOffice, which has the highest memory peak.
     del context
-    gc.collect()
+    release_memory()
+    report_card_memory("after-context-load")
     archive, count, report_format, warning = generate_report_cards(template, job_dir, uploads, academic_year, period, grade)
     return {
         "report_cards": {"available": True, "filename": archive.name, "count": count, "format": report_format,
