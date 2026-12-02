@@ -733,9 +733,9 @@ def fill_merge_fields(
             row = row_match.group(0)
             plain = re.sub(rb"<[^>]+>", b" ", row).decode("utf-8", errors="ignore")
             label = "".join(c for c in plain.casefold() if c.isalnum())
-            if "subjectsinenglish" in label:
+            if "subjectsinenglish" in label or "internationalcurriculum" in label:
                 group = "english"
-            elif "subjectsinkhmer" in label:
+            elif "subjectsinkhmer" in label or "nationalcurriculum" in label:
                 group = "khmer"
 
             allowed_keys = english_keys if group == "english" else khmer_keys
