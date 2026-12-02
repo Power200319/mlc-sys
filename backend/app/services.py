@@ -612,21 +612,49 @@ def report_values(
         for key in config.subject_score_keys
     ]
     grades = [config.letter_grade(score) for score in scores]
+    subjects_by_key = {subject.key: subject for subject in config.subjects}
+
+    def weighted_average(keys, score_by_key):
+        weighted_total = 0.0
+        credit_total = 0
+        for key in keys:
+            score = score_by_key.get(key)
+            subject = subjects_by_key.get(key)
+            if score is None or subject is None:
+                continue
+            weighted_total += score * subject.credit
+            credit_total += subject.credit
+        return weighted_total / credit_total if credit_total else None
+
+    score_by_key = dict(zip(config.subject_score_keys, scores))
     present_scores = [score for score in scores if score is not None]
-    overall = sum(present_scores) / len(present_scores) if present_scores else None
+    overall = weighted_average(config.subject_score_keys, score_by_key)
     ranking = []
     for row in range(class_size):
-        row_scores = [item.students[row].total for item in uploads if item.students[row].total is not None]
-        if row_scores:
-            ranking.append((sum(row_scores) / len(row_scores), row))
+        row_score_by_key = {
+            item.mapping.key: item.students[row].total
+            for item in uploads
+            if row < len(item.students)
+        }
+        row_average = weighted_average(config.subject_score_keys, row_score_by_key)
+        if row_average is not None:
+            ranking.append((row_average, row))
     ranking.sort(key=lambda value: value[0], reverse=True)
     rank = next((position + 1 for position, (_, row) in enumerate(ranking) if row == student_index), "")
     earned_credits = sum(
         s.credit for s in config.subjects
         if scores[config.subject_score_keys.index(s.key)] is not None and s.key in uploads_by_key
     )
-    gpa_values = [config.grade_point(g) for g in grades if g]
-    gpa = sum(gpa_values) / len(gpa_values) if gpa_values else None
+    weighted_grade_points = [
+        (config.grade_point(grade), subject.credit)
+        for subject, grade in zip(config.subjects, grades)
+        if grade and subject.key in uploads_by_key and scores[config.subject_score_keys.index(subject.key)] is not None
+    ]
+    gpa_credit_total = sum(credit for _, credit in weighted_grade_points)
+    gpa = (
+        sum(points * credit for points, credit in weighted_grade_points) / gpa_credit_total
+        if gpa_credit_total else None
+    )
 
     cell_map = config.report_cell_map
     values: dict[str, str] = {
@@ -647,14 +675,12 @@ def report_values(
     # The new Q1 Word templates use duplicate F-cell merge fields. Their rows
     # are relabeled at fill time with subject-specific names; supply those here.
     khmer_keys, english_keys = report_subject_groups(config)
-    english_scores = [uploads_by_key[k].students[student_index].total for k in english_keys
-                      if k in uploads_by_key and uploads_by_key[k].students[student_index].total is not None]
-    khmer_scores = [uploads_by_key[k].students[student_index].total for k in khmer_keys
-                    if k in uploads_by_key and uploads_by_key[k].students[student_index].total is not None]
-    values["AVERAGE_ENGLISH"] = f"{sum(english_scores) / len(english_scores):.2f}" if english_scores else ""
-    values["AVERAGE_KHMER"] = f"{sum(khmer_scores) / len(khmer_scores):.2f}" if khmer_scores else ""
-    values["AVERAGE_GRADE_ENGLISH"] = config.letter_grade(sum(english_scores) / len(english_scores)) if english_scores else ""
-    values["AVERAGE_GRADE_KHMER"] = config.letter_grade(sum(khmer_scores) / len(khmer_scores)) if khmer_scores else ""
+    english_avg = weighted_average(english_keys, score_by_key)
+    khmer_avg = weighted_average(khmer_keys, score_by_key)
+    values["AVERAGE_ENGLISH"] = f"{english_avg:.2f}" if english_avg is not None else ""
+    values["AVERAGE_KHMER"] = f"{khmer_avg:.2f}" if khmer_avg is not None else ""
+    values["AVERAGE_GRADE_ENGLISH"] = config.letter_grade(english_avg) if english_avg is not None else ""
+    values["AVERAGE_GRADE_KHMER"] = config.letter_grade(khmer_avg) if khmer_avg is not None else ""
     values["CREDITS_ENGLISH"] = str(sum(s.credit for s in config.subjects if s.key in english_keys and s.key in uploads_by_key and uploads_by_key[s.key].students[student_index].total is not None))
     values["CREDITS_KHMER"] = str(sum(s.credit for s in config.subjects if s.key in khmer_keys and s.key in uploads_by_key and uploads_by_key[s.key].students[student_index].total is not None))
 
@@ -675,18 +701,16 @@ def report_values(
             values[f"F{7 + idx + 32}"] = ""
 
     # Khmer aggregate
-    khmer_present = [score for key, score in zip(config.subject_score_keys, scores)
+    khmer_present = [score for key, score in score_by_key.items()
                      if key in khmer_keys and score is not None]
-    khmer_avg = sum(khmer_present) / len(khmer_present) if khmer_present else None
     values[cell_map.get("khmer_avg", "F90")] = f"{khmer_avg:.2f}" if khmer_avg is not None else ""
     values[cell_map.get("khmer_grade", "F91")] = config.letter_grade(khmer_avg) if khmer_avg is not None else ""
     khmer_credits = sum(s.credit for s in config.subjects if s.key in khmer_keys and s.key in uploads_by_key and uploads_by_key[s.key].students[student_index].total is not None)
     values[cell_map.get("khmer_credits", "F87")] = str(khmer_credits) if khmer_present else ""
 
     # English aggregate
-    english_present = [score for key, score in zip(config.subject_score_keys, scores)
+    english_present = [score for key, score in score_by_key.items()
                        if key in english_keys and score is not None]
-    english_avg = sum(english_present) / len(english_present) if english_present else None
     values[cell_map.get("english_avg", "F96")] = f"{english_avg:.2f}" if english_avg is not None else ""
     values[cell_map.get("english_grade", "F97")] = config.letter_grade(english_avg) if english_avg is not None else ""
     english_credits = sum(s.credit for s in config.subjects if s.key in english_keys and s.key in uploads_by_key and uploads_by_key[s.key].students[student_index].total is not None)
