@@ -23,6 +23,7 @@ import subprocess
 import tempfile
 import posixpath
 import xml.etree.ElementTree as ET
+from io import BytesIO
 from xml.sax.saxutils import escape
 
 from django.conf import settings
@@ -957,6 +958,46 @@ def convert_word_reports_to_pdf(reports_dir: Path, template_path: Path) -> None:
         raise ProcessingError(f"PDF export failed: {detail[:300]}")
 
 
+def apply_report_card_branding(pdf_path: Path, template_path: Path, grade: int) -> None:
+    """Restore the PL header, watermark, and footer artwork after Writer export."""
+    if grade <= 3:
+        group = "g1-g3"
+    elif grade <= 6:
+        group = "g4-g6"
+    elif grade <= 9:
+        group = "g7-g9"
+    else:
+        return
+    artwork = template_path.parent / "assets" / f"{group}-branding.png"
+    if not artwork.is_file():
+        return
+
+    from pypdf import PdfReader, PdfWriter
+    from reportlab.lib.utils import ImageReader
+    from reportlab.pdfgen.canvas import Canvas
+
+    overlay_buffer = BytesIO()
+    with pdf_path.open("rb") as source_file:
+        reader = PdfReader(source_file)
+        if not reader.pages:
+            return
+        first_page = reader.pages[0]
+        width = float(first_page.mediabox.width)
+        height = float(first_page.mediabox.height)
+        canvas = Canvas(overlay_buffer, pagesize=(width, height), pageCompression=1)
+        canvas.drawImage(ImageReader(str(artwork)), 0, 0, width=width, height=height, mask="auto")
+        canvas.save()
+        overlay_buffer.seek(0)
+        overlay_page = PdfReader(overlay_buffer).pages[0]
+        writer = PdfWriter(clone_from=source_file)
+        for page in writer.pages:
+            page.merge_page(overlay_page, over=True)
+        temporary_pdf = pdf_path.with_suffix(".branded.pdf")
+        with temporary_pdf.open("wb") as destination:
+            writer.write(destination)
+    temporary_pdf.replace(pdf_path)
+
+
 def safe_filename(value: str) -> str:
     return re.sub(r"[<>:\\/?*\"|]", "_", value).strip(" .") or "student"
 
@@ -1000,6 +1041,9 @@ def generate_report_cards(
     report_format = "PDF"
     conversion_warning = None
     convert_word_reports_to_pdf(reports_dir, template_path)
+    for pdf_path in reports_dir.glob("*.pdf"):
+        apply_report_card_branding(pdf_path, template_path, grade)
+        gc.collect()
     for docx_path in reports_dir.glob("*.docx"):
         docx_path.unlink()
     config = load_grade_config(grade)
