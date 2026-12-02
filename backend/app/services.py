@@ -1219,7 +1219,7 @@ def apply_report_card_branding(pdf_path: Path, template_path: Path, grade: int) 
     command = [
         "qpdf",
         str(pdf_path),
-        "--overlay",
+        "--underlay",
         str(artwork),
         "--from=",
         "--repeat=1",
