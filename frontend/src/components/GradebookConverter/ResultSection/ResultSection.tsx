@@ -82,22 +82,34 @@ export const ResultSection = ({ result, onGenerateReports, generatingReports = f
           )}
 
           {reportOutput.available && reportOutput.download && (
-            <a
-              href={downloadUrl(reportOutput.download)}
-              className="btn btn-primary btn-lg download-btn"
-              download
-            >
-              <span className="btn-icon" aria-hidden="true">
-                <svg width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.5">
-                  <path d="M14 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h8a2 2 0 0 0 2-2V8L14 3z" />
-                  <path d="M14 3V8H19" />
-                </svg>
-              </span>
-              <div className="download-btn-content">
-                <span>Download {reportOutput.branch ? `${reportOutput.branch} Branch ` : ''}Student {reportOutput.format || 'PDF'} Reports (ZIP)</span>
-                <span className="download-btn-meta">{reportOutput.count} {reportOutput.format || 'PDF'} reports</span>
-              </div>
-            </a>
+            <>
+              <a
+                href={downloadUrl(reportOutput.download)}
+                className="btn btn-primary btn-lg download-btn"
+                download
+              >
+                <span className="btn-icon" aria-hidden="true">
+                  <svg width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.5">
+                    <path d="M14 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h8a2 2 0 0 0 2-2V8L14 3z" />
+                    <path d="M14 3V8H19" />
+                  </svg>
+                </span>
+                <div className="download-btn-content">
+                  <span>Download {reportOutput.branch ? `${reportOutput.branch} Branch ` : ''}Student {reportOutput.format || 'PDF'} Reports (ZIP)</span>
+                  <span className="download-btn-meta">{reportOutput.count} {reportOutput.format || 'PDF'} reports</span>
+                </div>
+              </a>
+              {onGenerateReports && (
+                <button
+                  className="btn btn-secondary btn-sm"
+                  type="button"
+                  onClick={() => onGenerateReports(reportOutput.branch || selectedBranch)}
+                  disabled={generatingReports}
+                >
+                  {generatingReports ? 'Generating with current template…' : 'Regenerate with current template'}
+                </button>
+              )}
+            </>
           )}
 
           {!reportOutput.available && (

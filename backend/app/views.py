@@ -3,6 +3,7 @@ from django.conf import settings
 from django.views.decorators.csrf import csrf_exempt
 from django.views.decorators.http import require_GET, require_POST
 import logging
+import os
 
 from .grade_config import get_available_grades, get_grade_label
 from .early_years import consume_early_years_output, early_years_profiles, process_early_years as process_early_years_workbook
@@ -13,7 +14,10 @@ logger = logging.getLogger(__name__)
 
 @require_GET
 def health(request):
-    return JsonResponse({"status": "ok"})
+    return JsonResponse({
+        "status": "ok",
+        "commit": os.environ.get("RENDER_GIT_COMMIT", "local"),
+    })
 
 
 @require_GET
