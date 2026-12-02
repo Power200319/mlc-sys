@@ -85,6 +85,19 @@ class SubjectUpload:
     students: list[Student]
 
 
+def report_subject_groups(config: GradeConfig) -> tuple[set[str], set[str]]:
+    """Return the Khmer and English report-card subject groups for a grade."""
+    english_keys = {
+        key for key in config.subject_score_keys
+        if key.startswith("english_") or key in {
+            "english", "chinese", "robothink", "computer", "arts",
+            "techbot_coding", "project_based",
+        }
+    }
+    khmer_keys = set(config.subject_score_keys) - english_keys
+    return khmer_keys, english_keys
+
+
 def is_xlsx_upload(upload) -> bool:
     upload.seek(0)
     valid = upload.name.lower().endswith(".xlsx") and zipfile.is_zipfile(upload)
@@ -632,14 +645,7 @@ def report_values(
 
     # The new Q1 Word templates use duplicate F-cell merge fields. Their rows
     # are relabeled at fill time with subject-specific names; supply those here.
-    english_keys = {
-        key for key in config.subject_score_keys
-        if key.startswith("english_") or key in {
-            "english", "chinese", "robothink", "computer", "arts",
-            "techbot_coding", "project_based",
-        }
-    }
-    khmer_keys = set(config.subject_score_keys) - english_keys
+    khmer_keys, english_keys = report_subject_groups(config)
     english_scores = [uploads_by_key[k].students[student_index].total for k in english_keys
                       if k in uploads_by_key and uploads_by_key[k].students[student_index].total is not None]
     khmer_scores = [uploads_by_key[k].students[student_index].total for k in khmer_keys
@@ -668,8 +674,8 @@ def report_values(
             values[f"F{7 + idx + 32}"] = ""
 
     # Khmer aggregate
-    khmer_keys = config.subject_score_keys[:9] if len(config.subject_score_keys) >= 9 else config.subject_score_keys
-    khmer_present = [s for s, k in zip(scores, config.subject_score_keys) if s is not None and k in khmer_keys]
+    khmer_present = [score for key, score in zip(config.subject_score_keys, scores)
+                     if key in khmer_keys and score is not None]
     khmer_avg = sum(khmer_present) / len(khmer_present) if khmer_present else None
     values[cell_map.get("khmer_avg", "F90")] = f"{khmer_avg:.2f}" if khmer_avg is not None else ""
     values[cell_map.get("khmer_grade", "F91")] = config.letter_grade(khmer_avg) if khmer_avg is not None else ""
@@ -677,8 +683,8 @@ def report_values(
     values[cell_map.get("khmer_credits", "F87")] = str(khmer_credits) if khmer_present else ""
 
     # English aggregate
-    english_keys = config.subject_score_keys[9:18] if len(config.subject_score_keys) >= 18 else config.subject_score_keys[9:]
-    english_present = [s for s, k in zip(scores, config.subject_score_keys) if s is not None and k in english_keys]
+    english_present = [score for key, score in zip(config.subject_score_keys, scores)
+                       if key in english_keys and score is not None]
     english_avg = sum(english_present) / len(english_present) if english_present else None
     values[cell_map.get("english_avg", "F96")] = f"{english_avg:.2f}" if english_avg is not None else ""
     values[cell_map.get("english_grade", "F97")] = config.letter_grade(english_avg) if english_avg is not None else ""
@@ -769,14 +775,7 @@ def fill_merge_fields(
             ("mathematics", "english_math"), ("science", "english_science"),
         ])
         subject_candidates.sort(key=lambda item: len(item[0]), reverse=True)
-        english_keys = {
-            key for key in config.subject_score_keys
-            if key.startswith("english_") or key in {
-                "english", "chinese", "robothink", "computer", "arts",
-                "techbot_coding", "project_based",
-            }
-        }
-        khmer_keys = set(config.subject_score_keys) - english_keys
+        khmer_keys, english_keys = report_subject_groups(config)
         group = "khmer"
         row_pattern = re.compile(rb"<w:tr\b[^>]*>.*?</w:tr>", re.DOTALL)
         complex_field_pattern = re.compile(
