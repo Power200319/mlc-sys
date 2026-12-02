@@ -1107,17 +1107,26 @@ def apply_report_card_branding(pdf_path: Path, template_path: Path, grade: int) 
     if not artwork.is_file():
         return
 
-    from pypdf import PdfReader, PdfWriter
-    with artwork.open("rb") as artwork_file, pdf_path.open("rb") as source_file:
-        overlay_page = PdfReader(artwork_file).pages[0]
-        writer = PdfWriter(clone_from=source_file)
-        if not writer.pages:
-            return
-        for page in writer.pages:
-            page.merge_page(overlay_page, over=True)
-        temporary_pdf = pdf_path.with_suffix(".branded.pdf")
-        with temporary_pdf.open("wb") as destination:
-            writer.write(destination)
+    temporary_pdf = pdf_path.with_suffix(".branded.pdf")
+    command = [
+        "qpdf",
+        str(pdf_path),
+        "--overlay",
+        str(artwork),
+        "--from=",
+        "--repeat=1",
+        "--",
+        str(temporary_pdf),
+    ]
+    try:
+        completed = subprocess.run(command, capture_output=True, text=True, timeout=90)
+    except subprocess.TimeoutExpired as error:
+        temporary_pdf.unlink(missing_ok=True)
+        raise ProcessingError("PDF branding timed out. Please generate the report cards again.") from error
+    if completed.returncode != 0 or not temporary_pdf.is_file():
+        temporary_pdf.unlink(missing_ok=True)
+        detail = (completed.stderr or completed.stdout or "qpdf could not apply the report-card artwork.").strip()
+        raise ProcessingError(f"PDF branding failed: {detail[:260]}")
     temporary_pdf.replace(pdf_path)
 
 
