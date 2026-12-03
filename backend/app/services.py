@@ -1367,6 +1367,143 @@ def generate_pdf_report_cards(
         top = page_height - baseline_y - text_height - 0.5
         return (x0, top, x1, top + 14.0)
 
+    if grade >= 4:
+        # Coordinates are read from the supplied G4-G6 and G7-G9 PDFs.
+        # The PDF page itself remains the artwork; this branch writes only
+        # student data into the existing blank cells.
+        if grade <= 6:
+            left_keys = [subject.key for subject in config.subjects if subject.key in report_subject_groups(config)[0]]
+            right_keys = [
+                "english", "english_math", "english_science", "chinese",
+                "computer", "robothink", "english_grammar",
+            ]
+            left_bounds = [
+                (303.0, 317.8), (317.8, 332.5), (332.5, 347.2),
+                (347.2, 362.0), (362.0, 376.8), (376.8, 395.6),
+                (395.6, 410.4), (410.4, 425.1), (425.1, 439.9),
+            ]
+            right_bounds = [
+                (303.9, 321.4), (321.4, 338.9), (338.9, 356.4),
+                (356.4, 373.9), (373.9, 391.4), (391.4, 408.9), (408.9, 426.85),
+            ]
+            left_cols = ((177.0, 218.4), (218.9, 260.4), (260.9, 302.5))
+            right_cols = ((454.2, 497.3), (497.8, 536.5), (537.0, 576.1))
+            left_average = ((439.9, 463.4), 177.0, (218.4, 260.4, 302.5))
+            right_average = ((426.85, 443.85), 454.2, (497.3, 536.5, 576.1))
+            summary_x = (210.4, 299.5)
+            summary_tops = (479.5, 497.5, 514.0, 530.0, 548.0, 566.0)
+            attendance_bounds = [
+                (609.57, 624.07), (624.07, 638.57), (638.57, 653.07),
+                (653.07, 667.60), (667.60, 682.10), (682.10, 698.80),
+            ]
+            attendance_x = (215.5, 291.5)
+            metadata_rects = {
+                "ref": (80, 185, 130, 198), "khmer_year": (88, 201, 190, 216),
+                "khmer_name": (88, 214, 240, 229), "khmer_id": (88, 229, 180, 244),
+                "year": (392, 200, 490, 216), "name": (390, 213, 490, 229),
+                "id": (390, 226, 490, 242), "grade": (555, 200, 590, 216),
+                "group": (555, 213, 590, 229), "sex": (555, 226, 590, 242),
+            }
+        else:
+            left_keys = [subject.key for subject in config.subjects if subject.key in report_subject_groups(config)[0]]
+            right_keys = [
+                "english", "english_math", "english_science", "chinese",
+                "computer", "techbot_coding", "project_based",
+            ]
+            left_bounds = [
+                (300.73, 316.23), (316.23, 331.72), (331.72, 347.22),
+                (347.22, 362.75), (362.75, 378.25), (378.25, 393.75),
+                (393.75, 409.15), (409.15, 428.05), (428.05, 445.75),
+                (445.75, 461.25), (461.25, 478.95), (478.95, 497.05),
+            ]
+            right_bounds = [
+                (302.82, 318.30), (318.30, 333.80), (333.80, 349.20),
+                (349.20, 364.80), (364.80, 380.20), (380.20, 399.20), (399.20, 418.55),
+            ]
+            left_cols = ((179.4, 224.0), (224.4, 260.0), (260.5, 296.0))
+            right_cols = ((439.6, 486.4), (486.9, 525.5), (526.0, 565.1))
+            left_average = ((497.05, 521.15), 179.4, (224.0, 260.0, 296.0))
+            right_average = ((418.55, 445.85), 439.6, (486.4, 525.5, 565.1))
+            summary_x = (224.1, 288.1)
+            summary_tops = (529.0, 546.5, 564.0, 581.5, 599.0, 616.0)
+            attendance_bounds = [
+                (664.28, 681.57), (681.57, 698.98), (698.98, 716.37),
+                (716.37, 733.67), (733.67, 751.08), (751.08, 768.38),
+            ]
+            attendance_x = (221.1, 284.9)
+            metadata_rects = {
+                "ref": (122, 180, 205, 198), "khmer_year": (74, 199, 200, 217),
+                "khmer_name": (74, 214, 220, 232), "khmer_id": (74, 230, 190, 248),
+                "year": (365, 204, 480, 220), "name": (355, 217, 480, 233),
+                "id": (355, 230, 480, 246), "grade": (540, 204, 580, 220),
+                "group": (540, 217, 580, 233), "sex": (540, 230, 580, 246),
+            }
+
+        if len(left_keys) != len(left_bounds) or len(right_keys) != len(right_bounds):
+            grade_group = "G4-G6" if grade <= 6 else "G7-G9"
+            raise ProcessingError(f"The {grade_group} PDF subject rows do not match the scoring configuration.")
+        if any(key not in config.mapping_by_key for key in (*left_keys, *right_keys)):
+            raise ProcessingError("The PDF template subject list does not match the scoring configuration.")
+
+        summary_fields = (
+            "OVERALL_AVERAGE", "OVERALL_GRADE", "GPA", "TOTAL_CREDITS", "RANK", "CLASS_SIZE",
+        )
+        attendance_fields = (
+            "ATTENDANCE_TOTAL_SCHOOL_DAYS", "ATTENDANCE_EXCUSED_ABSENCES",
+            "ATTENDANCE_UNEXCUSED_ABSENCES", "ATTENDANCE_TOTAL_ABSENCES",
+            "ATTENDANCE_TIMES_TARDY", "ATTENDANCE_OVERALL_PRESENCE",
+        )
+
+        def data_box(row_bounds, x0, x1, *, font_size=9.5):
+            top, bottom = row_bounds
+            height = min(bottom - top, font_size + 3.0)
+            return (x0, top + max(1.0, (bottom - top - height) / 2), x1, top + max(1.0, (bottom - top - height) / 2) + height)
+
+        for index in range(student_count):
+            values = report_values(index, uploads, academic_year, student_count, grade)
+            output = reports_dir / f"{index + 1:02d}-{safe_filename(values.get('STUDENT_NAME', 'student'))}.pdf"
+            document = fitz.open(template_path)
+            page = document[0]
+            for field, rect in metadata_rects.items():
+                val = {
+                    "ref": values.get("F1"), "khmer_year": academic_year,
+                    "khmer_name": values.get("KHMER_NAME"), "khmer_id": values.get("STUDENT_ID"),
+                    "year": academic_year, "name": values.get("STUDENT_NAME"),
+                    "id": values.get("STUDENT_ID"), "grade": str(grade),
+                    "group": values.get("GROUP"), "sex": values.get("SEX"),
+                }[field]
+                draw_value(page, val, rect, khmer=field == "khmer_name", bold=field in {"year", "name", "id"}, size=10.5)
+
+            for key, bounds in zip(left_keys, left_bounds):
+                row_height = bounds[1] - bounds[0]
+                for (x0, x1), suffix in zip(left_cols, ("SCORE", "GRADE", "CREDIT")):
+                    draw_value(page, values.get(f"SUBJECT_{key}_{suffix}"), data_box(bounds, x0, x1, font_size=9.2), align="center", size=9.2)
+            for key, bounds in zip(right_keys, right_bounds):
+                for (x0, x1), suffix in zip(right_cols, ("SCORE", "GRADE", "CREDIT")):
+                    draw_value(page, values.get(f"SUBJECT_{key}_{suffix}"), data_box(bounds, x0, x1, font_size=9.2), align="center", size=9.2)
+
+            for bounds, start_x, boundaries, fields in (
+                (left_average[0], left_average[1], left_average[2], ("AVERAGE_KHMER", "AVERAGE_GRADE_KHMER", "CREDITS_KHMER")),
+                (right_average[0], right_average[1], right_average[2], ("AVERAGE_ENGLISH", "AVERAGE_GRADE_ENGLISH", "CREDITS_ENGLISH")),
+            ):
+                for x0, x1, field in zip((start_x, boundaries[0], boundaries[1]), boundaries, fields):
+                    draw_value(page, values.get(field), data_box(bounds, x0, x1, font_size=9.8), align="center", bold=True, size=9.8)
+
+            for top, field in zip(summary_tops, summary_fields):
+                draw_value(page, values.get(field), (summary_x[0], top, summary_x[1], top + 12), align="center", bold=True, size=10)
+            for bounds, field in zip(attendance_bounds, attendance_fields):
+                draw_value(page, values.get(field), data_box(bounds, attendance_x[0], attendance_x[1], font_size=9), align="center", size=9)
+
+            document.save(output, garbage=3, deflate=True)
+            document.close()
+            del values
+            release_memory()
+
+        uploads.clear()
+        archive_base = job_dir / f"Grade-{config.label.replace(' ', '')}-Student-Report-Cards"
+        archive = Path(shutil.make_archive(str(archive_base), "zip", reports_dir))
+        return archive, student_count, "PDF", None
+
     left_keys = [subject.key for subject in config.subjects if subject.key in report_subject_groups(config)[0]]
     right_keys = [
         "english", "english_math", "english_science", "chinese",

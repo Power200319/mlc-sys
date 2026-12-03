@@ -1,8 +1,8 @@
 {
   "label": "G4-G6 profile",
   "scoring_template": "templates/grade_groups/g4-g6.xlsm",
-  "report_template": "templates/report_cards/PL/g4-g6-q1.docx",
-  "report_branches": {"PL": "templates/report_cards/PL/g4-g6-q1.docx"},
+  "report_template": "templates/report_cards/PL/assets/g4-g6-q1-clean-template.pdf",
+  "report_branches": {"PL": "templates/report_cards/PL/assets/g4-g6-q1-clean-template.pdf"},
   "periods": ["Q1", "Q2", "Q3", "Q4"],
   "period_sheets": {"Q1": "Q1", "Q2": "Q2", "Q3": "Q3", "Q4": "Q4"},
   "comment_sheets": {"Q1": "Comment Q1", "Q2": "Comment Q2", "Q3": "Comment Q3", "Q4": "Comment Q4"},
