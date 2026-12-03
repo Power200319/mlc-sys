@@ -1398,11 +1398,11 @@ def generate_pdf_report_cards(
             ]
             attendance_x = (215.5, 291.5)
             metadata_rects = {
-                "ref": (80, 187, 130, 200), "khmer_year": (88, 203, 190, 218),
-                "khmer_name": (88, 216, 240, 231), "khmer_id": (88, 231, 180, 246),
-                "year": (392, 202, 490, 218), "name": (390, 215, 490, 231),
-                "id": (390, 228, 490, 244), "grade": (555, 202, 590, 218),
-                "group": (555, 215, 590, 231), "sex": (555, 228, 590, 244),
+                "ref": (80, 190, 130, 203), "khmer_year": (88, 206, 190, 221),
+                "khmer_name": (88, 219, 240, 234), "khmer_id": (88, 234, 180, 249),
+                "year": (392, 205, 490, 221), "name": (390, 218, 490, 234),
+                "id": (390, 231, 490, 247), "grade": (555, 205, 590, 221),
+                "group": (555, 218, 590, 234), "sex": (555, 231, 590, 247),
             }
         else:
             left_keys = [subject.key for subject in config.subjects if subject.key in report_subject_groups(config)[0]]
@@ -1432,11 +1432,11 @@ def generate_pdf_report_cards(
             ]
             attendance_x = (221.1, 284.9)
             metadata_rects = {
-                "ref": (122, 182, 205, 200), "khmer_year": (74, 201, 200, 219),
-                "khmer_name": (74, 216, 220, 234), "khmer_id": (74, 232, 190, 250),
-                "year": (365, 206, 480, 222), "name": (355, 219, 480, 235),
-                "id": (355, 232, 480, 248), "grade": (540, 206, 580, 222),
-                "group": (540, 219, 580, 235), "sex": (540, 232, 580, 248),
+                "ref": (122, 185, 205, 203), "khmer_year": (74, 204, 200, 222),
+                "khmer_name": (74, 219, 220, 237), "khmer_id": (74, 235, 190, 253),
+                "year": (365, 209, 480, 225), "name": (355, 222, 480, 238),
+                "id": (355, 235, 480, 251), "grade": (540, 209, 580, 225),
+                "group": (540, 222, 580, 238), "sex": (540, 235, 580, 251),
             }
 
         if len(left_keys) != len(left_bounds) or len(right_keys) != len(right_bounds):
@@ -1472,7 +1472,7 @@ def generate_pdf_report_cards(
                     "id": values.get("STUDENT_ID"), "grade": str(grade),
                     "group": values.get("GROUP"), "sex": values.get("SEX"),
                 }[field]
-                draw_value(page, val, rect, khmer=field == "khmer_name", bold=field in {"year", "name", "id"}, size=9.5)
+                draw_value(page, val, rect, khmer=field == "khmer_name", bold=field in {"year", "name", "id"}, size=8.5)
 
             for key, bounds in zip(left_keys, left_bounds):
                 row_height = bounds[1] - bounds[0]
@@ -1519,16 +1519,16 @@ def generate_pdf_report_cards(
         page = document[0]
 
         # Student identifiers and academic details.
-        draw_value(page, values.get("F1"), (78, 186, 128, 201), align="left", size=9.5)
-        draw_value(page, academic_year, (88, 202, 190, 216), align="left", khmer=True, bold=True, size=9.5)
-        draw_value(page, values.get("KHMER_NAME"), (88, 215, 230, 230), align="left", khmer=True, size=9.5)
-        draw_value(page, values.get("STUDENT_ID"), (88, 229, 178, 244), align="left", size=9.5)
-        draw_value(page, academic_year, (389, 201, 495, 216), align="left", bold=True, size=9.5)
-        draw_value(page, values.get("STUDENT_NAME"), (389, 214, 495, 229), align="left", bold=True, size=9.5)
-        draw_value(page, values.get("STUDENT_ID"), (389, 227, 495, 242), align="left", bold=True, size=9.5)
-        draw_value(page, str(grade), (545, 201, 592, 216), align="left", size=9.5)
-        draw_value(page, values.get("GROUP"), (545, 214, 592, 229), align="left", size=9.5)
-        draw_value(page, values.get("SEX"), (545, 227, 592, 242), align="left", size=9.5)
+        draw_value(page, values.get("F1"), (78, 189, 128, 204), align="left", size=8.5)
+        draw_value(page, academic_year, (88, 205, 190, 219), align="left", khmer=True, bold=True, size=8.5)
+        draw_value(page, values.get("KHMER_NAME"), (88, 218, 230, 233), align="left", khmer=True, size=8.5)
+        draw_value(page, values.get("STUDENT_ID"), (88, 232, 178, 247), align="left", size=8.5)
+        draw_value(page, academic_year, (389, 204, 495, 219), align="left", bold=True, size=8.5)
+        draw_value(page, values.get("STUDENT_NAME"), (389, 217, 495, 232), align="left", bold=True, size=8.5)
+        draw_value(page, values.get("STUDENT_ID"), (389, 230, 495, 245), align="left", bold=True, size=8.5)
+        draw_value(page, str(grade), (545, 204, 592, 219), align="left", size=8.5)
+        draw_value(page, values.get("GROUP"), (545, 217, 592, 232), align="left", size=8.5)
+        draw_value(page, values.get("SEX"), (545, 230, 592, 245), align="left", size=8.5)
 
         # Subject rows use the row labels and order printed on the PDF template.
         for key, (baseline, height) in zip(left_keys, left_rows):
