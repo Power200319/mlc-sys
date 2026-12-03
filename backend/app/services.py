@@ -1294,6 +1294,10 @@ def generate_pdf_report_cards(
     shutil.rmtree(reports_dir, ignore_errors=True)
     reports_dir.mkdir(parents=True, exist_ok=True)
     font_archive, font_css, khmer_font, latin_font, latin_bold_font = pdf_report_font_archive()
+    latin_measure_fonts = {
+        "cardserif": fitz.Font(fontfile=str(latin_font)),
+        "cardserifbold": fitz.Font(fontfile=str(latin_bold_font)),
+    }
     config = load_grade_config(grade)
 
     # Text bounds read from the blank G1-G3 PDF (A4, points from top-left).
@@ -1331,15 +1335,33 @@ def generate_pdf_report_cards(
         font_name = "cardserifbold" if bold else "cardserif"
         font_file = latin_bold_font if bold else latin_font
         page.insert_font(fontname=font_name, fontfile=str(font_file))
+        text = str(value)
+        measure_font = latin_measure_fonts[font_name]
+        text_width = measure_font.text_length(text, fontsize=size)
+        if text_width > bounds.width:
+            size *= bounds.width / text_width * 0.96
+        # On the production Linux font files, textbox line metrics are taller
+        # than the font metrics on macOS. Keep the same top edge and allow
+        # enough space below it; otherwise insert_textbox silently writes
+        # nothing when the template's original cell is only 14 points high.
+        bounds.y1 = bounds.y0 + max(bounds.height, size * 2.5)
         text_align = {
             "left": fitz.TEXT_ALIGN_LEFT,
             "center": fitz.TEXT_ALIGN_CENTER,
             "right": fitz.TEXT_ALIGN_RIGHT,
         }.get(align, fitz.TEXT_ALIGN_LEFT)
-        page.insert_textbox(
-            bounds, str(value), fontname=font_name, fontsize=size,
+        spare_height = page.insert_textbox(
+            bounds, text, fontname=font_name, fontsize=size,
             align=text_align, color=(0, 0, 0), overlay=True,
         )
+        if spare_height < 0:
+            bounds.y1 = bounds.y0 + max(bounds.height, size * 4)
+            spare_height = page.insert_textbox(
+                bounds, text, fontname=font_name, fontsize=size * 0.9,
+                align=text_align, color=(0, 0, 0), overlay=True,
+            )
+        if spare_height < 0:
+            raise ProcessingError(f"Could not place {text!r} on the PDF report card.")
 
     def row_box(baseline_y: float, text_height: float, x0: float, x1: float):
         top = page_height - baseline_y - text_height - 0.5
