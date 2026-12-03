@@ -2287,13 +2287,29 @@ def process_gradebooks(
                     )
                 previous = uploads_by_subject.get(subject_upload.mapping.key)
                 if previous is not None:
-                    subject_uploads[subject_uploads.index(previous)] = subject_upload
-                    replacements.append(
-                        f"{subject_upload.mapping.label}: {upload.name} replaced the earlier file {previous.filename}."
-                    )
+                    previous_totals = sum(student.total is not None for student in previous.students)
+                    incoming_totals = sum(student.total is not None for student in subject_upload.students)
+                    previous_comments = sum(any(student.comments) for student in previous.students)
+                    incoming_comments = sum(any(student.comments) for student in subject_upload.students)
+                    # Teachers may upload a full workbook plus a subject-specific
+                    # workbook for the same class. Prefer the copy with more saved
+                    # Total results so a later blank duplicate cannot erase scores.
+                    keep_incoming = (incoming_totals, incoming_comments) >= (previous_totals, previous_comments)
+                    if keep_incoming:
+                        subject_uploads[subject_uploads.index(previous)] = subject_upload
+                        uploads_by_subject[subject_upload.mapping.key] = subject_upload
+                        replacements.append(
+                            f"{subject_upload.mapping.label}: used {upload.name} ({incoming_totals} calculated totals) "
+                            f"instead of {previous.filename} ({previous_totals} calculated totals)."
+                        )
+                    else:
+                        replacements.append(
+                            f"{subject_upload.mapping.label}: kept {previous.filename} ({previous_totals} calculated totals); "
+                            f"ignored {upload.name} ({incoming_totals} calculated totals)."
+                        )
                 else:
                     subject_uploads.append(subject_upload)
-                uploads_by_subject[subject_upload.mapping.key] = subject_upload
+                    uploads_by_subject[subject_upload.mapping.key] = subject_upload
         finally:
             source_path.unlink(missing_ok=True)
 
