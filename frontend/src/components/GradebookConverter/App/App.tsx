@@ -146,32 +146,6 @@ const App = () => {
     }
   }
 
-  const generateReports = async (branch: string, reviewedScoringWorkbook: File) => {
-    if (!result) return
-    setGeneratingReports(true)
-    setError('')
-    const data = new FormData()
-    data.append('job_id', result.job_id)
-    data.append('grade', String(result.grade))
-    data.append('branch', branch)
-    data.append('scoring_workbook', reviewedScoringWorkbook)
-    try {
-      const apiBase = import.meta.env.VITE_API_BASE_URL || ''
-      const response = await fetch(`${apiBase}/api/generate-reports/`, { method: 'POST', body: data })
-      const payload = await response.json()
-      if (!response.ok) throw new Error(payload.error || 'Student card generation failed.')
-      finishProcessing(true, {
-        ...result,
-        warnings: [...result.warnings, ...(payload.warnings || [])],
-        outputs: { ...result.outputs, report_cards: payload.report_cards as Output },
-      })
-    } catch (requestError) {
-      setError(requestError instanceof Error ? requestError.message : 'Student card generation failed.')
-    } finally {
-      setGeneratingReports(false)
-    }
-  }
-
   const generateDirectReports = async () => {
     if (!directScoringFile) {
       setError('Choose your existing .xlsm scoring workbook first.')
@@ -305,7 +279,7 @@ const App = () => {
               label={selectedPackage.label}
             />}
 
-            {result && <ResultSection key={result.job_id} result={result} onGenerateReports={result.print_stage === 'P1' || result.print_stage === 'P3' ? generateReports : undefined} generatingReports={generatingReports} />}
+            {result && <ResultSection key={result.job_id} result={result} generatingReports={generatingReports} />}
           </section>
         </div>
       </main>
