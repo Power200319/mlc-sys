@@ -1242,6 +1242,189 @@ def safe_filename(value: str) -> str:
     return re.sub(r"[<>:\\/?*\"|]", "_", value).strip(" .") or "student"
 
 
+def pdf_report_font_archive():
+    """Return the font archive used to place Khmer and Latin data on PDF cards."""
+    import fitz
+
+    font_root = Path("/usr/share/fonts/truetype")
+    if not font_root.is_dir():
+        font_root = Path("/System/Library/Fonts/Supplemental")
+    khmer_fonts = list(font_root.rglob("KhmerOSbattambang.ttf"))
+    latin_fonts = list(font_root.rglob("NotoSerif-Regular.ttf"))
+    latin_bold_fonts = list(font_root.rglob("NotoSerif-Bold.ttf"))
+    if not khmer_fonts:
+        khmer_fonts = list(font_root.rglob("Khmer Sangam MN.ttf"))
+    if not latin_fonts:
+        latin_fonts = list(font_root.rglob("Times New Roman.ttf"))
+    if not latin_bold_fonts:
+        latin_bold_fonts = list(font_root.rglob("Times New Roman Bold.ttf"))
+    if not khmer_fonts or not latin_fonts or not latin_bold_fonts:
+        raise ProcessingError("The PDF report-card fonts are missing from the server.")
+    khmer_path = khmer_fonts[0]
+    latin_path = latin_fonts[0]
+    bold_path = latin_bold_fonts[0]
+    css = (
+        "@font-face{font-family:KhmerCard;src:url('%s');}"
+        "@font-face{font-family:CardSerif;src:url('%s');}"
+        "@font-face{font-family:CardSerif;src:url('%s');font-weight:bold;}"
+    ) % (
+        khmer_path.relative_to(font_root).as_posix(),
+        latin_path.relative_to(font_root).as_posix(),
+        bold_path.relative_to(font_root).as_posix(),
+    )
+    return fitz.Archive(str(font_root)), css, khmer_path, latin_path, bold_path
+
+
+def generate_pdf_report_cards(
+    template_path: Path,
+    job_dir: Path,
+    uploads: list[SubjectUpload],
+    academic_year: str,
+    period: str,
+    grade: int,
+) -> tuple[Path, int, str, str | None]:
+    """Fill the supplied blank PDF directly, preserving its original page art."""
+    import fitz
+
+    if not uploads or not uploads[0].students:
+        raise ProcessingError("No students are available for report-card generation.")
+
+    student_count = len(uploads[0].students)
+    reports_dir = job_dir / "student-report-cards"
+    shutil.rmtree(reports_dir, ignore_errors=True)
+    reports_dir.mkdir(parents=True, exist_ok=True)
+    font_archive, font_css, khmer_font, latin_font, latin_bold_font = pdf_report_font_archive()
+    config = load_grade_config(grade)
+
+    # Text bounds read from the blank G1-G3 PDF (A4, points from top-left).
+    page_height = 841.70
+    left_rows = [
+        (499.62, 11.07), (481.49, 11.07), (463.39, 11.07),
+        (445.29, 11.07), (427.19, 11.07), (409.61, 9.96),
+        (390.99, 11.07), (372.89, 11.07), (354.79, 11.07),
+    ]
+    right_rows = [
+        (519.92, 11.07), (502.42, 11.07), (484.92, 11.07),
+        (467.39, 11.07), (449.89, 11.07), (432.39, 11.07),
+        (414.89, 11.07), (397.39, 11.07),
+    ]
+
+    def draw_value(page, value, rect, *, align="left", khmer=False, bold=False, size=10.5):
+        if value in (None, ""):
+            return
+        bounds = fitz.Rect(*rect)
+        if khmer:
+            # Use Story/HarfBuzz for Khmer shaping. This is only needed for the
+            # Khmer name; Latin values use insert_textbox and reuse page fonts.
+            safe_value = escape(str(value))
+            css = (
+                font_css
+                + f"html,body,div{{margin:0;padding:0;font-family:KhmerCard;font-size:{size}pt;"
+                + f"line-height:1.0;text-align:{align};color:#000;}}"
+            )
+            page.insert_htmlbox(
+                bounds, f"<div>{safe_value}</div>", css=css, archive=font_archive,
+                scale_low=0.85, overlay=True,
+            )
+            return
+
+        font_name = "cardserifbold" if bold else "cardserif"
+        font_file = latin_bold_font if bold else latin_font
+        page.insert_font(fontname=font_name, fontfile=str(font_file))
+        text_align = {
+            "left": fitz.TEXT_ALIGN_LEFT,
+            "center": fitz.TEXT_ALIGN_CENTER,
+            "right": fitz.TEXT_ALIGN_RIGHT,
+        }.get(align, fitz.TEXT_ALIGN_LEFT)
+        page.insert_textbox(
+            bounds, str(value), fontname=font_name, fontsize=size,
+            align=text_align, color=(0, 0, 0), overlay=True,
+        )
+
+    def row_box(baseline_y: float, text_height: float, x0: float, x1: float):
+        top = page_height - baseline_y - text_height - 0.5
+        return (x0, top, x1, top + 14.0)
+
+    left_keys = [subject.key for subject in config.subjects if subject.key in report_subject_groups(config)[0]]
+    right_keys = [
+        "english", "english_math", "english_science", "chinese",
+        "computer", "robothink", "english_grammar", "arts",
+    ]
+    if len(left_keys) != len(left_rows) or any(key not in config.mapping_by_key for key in right_keys):
+        raise ProcessingError("The G1-G3 PDF template does not match the configured subject list.")
+
+    for index in range(student_count):
+        values = report_values(index, uploads, academic_year, student_count, grade)
+        output = reports_dir / f"{index + 1:02d}-{safe_filename(values.get('STUDENT_NAME', 'student'))}.pdf"
+        document = fitz.open(template_path)
+        page = document[0]
+
+        # Student identifiers and academic details.
+        draw_value(page, values.get("F1"), (78, 184, 128, 201), align="left", size=11)
+        draw_value(page, academic_year, (88, 200, 190, 216), align="left", khmer=True, bold=True)
+        draw_value(page, values.get("KHMER_NAME"), (88, 213, 230, 230), align="left", khmer=True)
+        draw_value(page, values.get("STUDENT_ID"), (88, 227, 178, 244), align="left", size=11)
+        draw_value(page, academic_year, (389, 199, 495, 216), align="left", bold=True)
+        draw_value(page, values.get("STUDENT_NAME"), (389, 212, 495, 229), align="left", bold=True)
+        draw_value(page, values.get("STUDENT_ID"), (389, 225, 495, 242), align="left", bold=True)
+        draw_value(page, str(grade), (545, 199, 592, 216), align="left")
+        draw_value(page, values.get("GROUP"), (545, 212, 592, 229), align="left")
+        draw_value(page, values.get("SEX"), (545, 225, 592, 242), align="left")
+
+        # Subject rows use the row labels and order printed on the PDF template.
+        for key, (baseline, height) in zip(left_keys, left_rows):
+            for x0, x1, suffix in ((171, 214, "SCORE"), (214, 256, "GRADE"), (256, 299, "CREDIT")):
+                draw_value(
+                    page, values.get(f"SUBJECT_{key}_{suffix}"),
+                    row_box(baseline, height, x0, x1), align="center", size=10,
+                )
+        for key, (baseline, height) in zip(right_keys, right_rows):
+            for x0, x1, suffix in ((454, 498, "SCORE"), (498, 537, "GRADE"), (537, 577, "CREDIT")):
+                draw_value(
+                    page, values.get(f"SUBJECT_{key}_{suffix}"),
+                    row_box(baseline, height, x0, x1), align="center", size=10,
+                )
+
+        # Curriculum averages, overall results, and attendance.
+        for baseline, height, start_x, fields in (
+            (335.89, 11.07, 171, ("AVERAGE_KHMER", "AVERAGE_GRADE_KHMER", "CREDITS_KHMER")),
+            (379.89, 11.07, 454, ("AVERAGE_ENGLISH", "AVERAGE_GRADE_ENGLISH", "CREDITS_ENGLISH")),
+        ):
+            for (x0, x1), field_name in zip(
+                ((start_x, start_x + 43), (start_x + 43, start_x + 85), (start_x + 85, start_x + 128)), fields
+            ):
+                draw_value(page, values.get(field_name), row_box(baseline, height, x0, x1), align="center", bold=True)
+
+        summary_rows = (
+            (304.31, 9.96, "OVERALL_AVERAGE"), (286.72, 8.86, "OVERALL_GRADE"),
+            (269.41, 9.96, "GPA"), (252.61, 9.96, "TOTAL_CREDITS"),
+            (234.69, 9.96, "RANK"), (216.79, 9.96, "CLASS_SIZE"),
+        )
+        for baseline, height, field_name in summary_rows:
+            draw_value(page, values.get(field_name), row_box(baseline, height, 208, 299), align="center", bold=True, size=10)
+
+        attendance_rows = (
+            (172.09, 9.96, "ATTENDANCE_TOTAL_SCHOOL_DAYS"),
+            (157.58, 9.96, "ATTENDANCE_EXCUSED_ABSENCES"),
+            (143.09, 9.96, "ATTENDANCE_UNEXCUSED_ABSENCES"),
+            (128.58, 9.96, "ATTENDANCE_TOTAL_ABSENCES"),
+            (114.09, 9.96, "ATTENDANCE_TIMES_TARDY"),
+            (98.48, 9.96, "ATTENDANCE_OVERALL_PRESENCE"),
+        )
+        for baseline, height, field_name in attendance_rows:
+            draw_value(page, values.get(field_name), row_box(baseline, height, 218, 281), align="center", size=9.5)
+
+        document.save(output, garbage=3, deflate=True)
+        document.close()
+        del values
+        release_memory()
+
+    uploads.clear()
+    archive_base = job_dir / f"Grade-{config.label.replace(' ', '')}-Student-Report-Cards"
+    archive = Path(shutil.make_archive(str(archive_base), "zip", reports_dir))
+    return archive, student_count, "PDF", None
+
+
 def generate_report_cards(
     template_path: Path,
     job_dir: Path,
@@ -1251,7 +1434,9 @@ def generate_report_cards(
     grade: int = 6,
 ) -> tuple[Path, int, str, str | None]:
     if not template_path.exists():
-        raise ProcessingError("The report-card Word template file could not be found.")
+        raise ProcessingError("The report-card template file could not be found.")
+    if template_path.suffix.lower() == ".pdf":
+        return generate_pdf_report_cards(template_path, job_dir, uploads, academic_year, period, grade)
     if not uploads or not uploads[0].students:
         raise ProcessingError("No students are available for report-card generation.")
     student_count = len(uploads[0].students)
