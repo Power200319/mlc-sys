@@ -645,17 +645,17 @@ def report_values(
     for idx, (key, score, grade_letter, subject) in enumerate(zip(
         config.subject_score_keys, scores, grades, config.subjects
     )):
-        values[f"SUBJECT_{key}_SCORE"] = f"{score:.2f}" if score is not None else ""
-        values[f"SUBJECT_{key}_GRADE"] = grade_letter if score is not None else ""
+        # A student can be present in the scoring roster while a subject mark
+        # is still blank. On the card, show that missing mark as zero so the
+        # student is retained across all subject rows.
+        card_score = 0.0 if score is None else score
+        card_grade = grade_letter or config.letter_grade(card_score)
+        values[f"SUBJECT_{key}_SCORE"] = f"{card_score:.2f}"
+        values[f"SUBJECT_{key}_GRADE"] = card_grade
         values[f"SUBJECT_{key}_CREDIT"] = card_fields.get(f"SUBJECT_{key}_CREDIT", "")
-        if score is not None:
-            values[f"F{7 + idx}"] = f"{score:.2f}"
-            values[f"F{7 + idx + 16}"] = grade_letter
-            values[f"F{7 + idx + 32}"] = card_fields.get(f"SUBJECT_{key}_CREDIT", "")
-        else:
-            values[f"F{7 + idx}"] = ""
-            values[f"F{7 + idx + 16}"] = ""
-            values[f"F{7 + idx + 32}"] = ""
+        values[f"F{7 + idx}"] = f"{card_score:.2f}"
+        values[f"F{7 + idx + 16}"] = card_grade
+        values[f"F{7 + idx + 32}"] = card_fields.get(f"SUBJECT_{key}_CREDIT", "")
 
     # Khmer aggregate
     values[cell_map.get("khmer_avg", "F90")] = card_fields.get("AVERAGE_KHMER", "")
@@ -1626,12 +1626,7 @@ def build_report_uploads_from_scoring_workbook(
                     if grade_columns[subject.key] < len(row_values) else None
                 )
             for subject in config.subjects:
-                score_column = score_columns[subject.key]
-                card_fields[f"SUBJECT_{subject.key}_CREDIT"] = (
-                    display_value(actual_credits[subject.key])
-                    if score_column < len(row_values) and row_values[score_column] not in (None, "")
-                    else ""
-                )
+                card_fields[f"SUBJECT_{subject.key}_CREDIT"] = display_value(actual_credits[subject.key])
             students.append(Student(
                 source_row=row_number,
                 number=number,
