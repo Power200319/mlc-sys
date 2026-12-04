@@ -1675,37 +1675,52 @@ def build_subject_uploads(path: Path, filename: str, grade: int = 6) -> list[Sub
         normalised_period = period_value.upper().replace("QUARTER", "Q").replace(" ", "")
         period = normalised_period if normalised_period in config.periods else None
         sheet_names = set(workbook.sheetnames)
-        mapping = mapping_by_source.get("".join(c for c in subject_name.casefold() if c.isalnum()))
-        if mapping is not None:
+        def read_single_subject(mapping: SubjectMapping) -> SubjectUpload:
             subject_labels = {
                 "".join(c for c in label.casefold() if c.isalnum())
                 for label in (mapping.label, mapping.source_subject, *mapping.source_aliases)
             }
             subject_sheet_name = next((
                 name for name in workbook.sheetnames
-                if "".join(c for c in name.casefold() if c.isalnum()) in subject_labels
+                if name != "Scoring System"
+                and "".join(c for c in name.casefold() if c.isalnum()) in subject_labels
             ), None)
-            if subject_sheet_name:
-                # Numbers-exported books contain an empty "Scoring System"
-                # duplicate plus the populated subject worksheet. Read the
-                # worksheet named for the selected subject when available.
-                scoring_sheet = workbook[subject_sheet_name]
-                students, sheet_teacher = _read_multi_subject_sheet(scoring_sheet, subject_sheet_name)
-            else:
-                if "Scoring System" not in workbook.sheetnames:
-                    raise ProcessingError("An uploaded file does not contain a subject scoring sheet.")
-                scoring_sheet = workbook["Scoring System"]
+            candidates: list[tuple[int, int, int, list[Student], str]] = []
+
+            def add_candidate(sheet, sheet_name: str, *, standard_layout: bool, priority: int) -> None:
                 try:
-                    students = _read_subject_students_sheet(scoring_sheet)
-                    sheet_teacher = ""
+                    if standard_layout:
+                        try:
+                            candidate_students = _read_subject_students_sheet(sheet)
+                            teacher = ""
+                        except ProcessingError:
+                            candidate_students, teacher = _read_multi_subject_sheet(sheet, sheet_name)
+                    else:
+                        candidate_students, teacher = _read_multi_subject_sheet(sheet, sheet_name)
                 except ProcessingError:
-                    # Some standalone subject books place Total and Letter Grade
-                    # in different columns from the standard AM9 layout.
-                    students, sheet_teacher = _read_multi_subject_sheet(scoring_sheet, "Scoring System")
-            return [SubjectUpload(
-                filename, subject_name or mapping.source_subject, setting_teacher or sheet_teacher, mapping, period,
-                students,
-            )]
+                    return
+                populated_totals = sum(student.total is not None for student in candidate_students)
+                candidates.append((populated_totals, len(candidate_students), priority, candidate_students, teacher))
+
+            if subject_sheet_name:
+                add_candidate(workbook[subject_sheet_name], subject_sheet_name, standard_layout=False, priority=1)
+            if "Scoring System" in workbook.sheetnames:
+                add_candidate(workbook["Scoring System"], "Scoring System", standard_layout=True, priority=0)
+            if not candidates:
+                raise ProcessingError(f"{filename}: no readable scoring sheet was found for {mapping.label}.")
+
+            # Numbers can export both a blank subject duplicate and a populated
+            # Scoring System tab (or vice versa). Use whichever has more cached
+            # Total scores; prefer the explicitly named subject tab only on ties.
+            _, _, _, students, sheet_teacher = max(candidates, key=lambda candidate: candidate[:3])
+            return SubjectUpload(
+                filename, subject_name or mapping.source_subject, setting_teacher or sheet_teacher,
+                mapping, period, students,
+            )
+
+        mapping = mapping_by_source.get("".join(c for c in subject_name.casefold() if c.isalnum()))
+        if mapping is not None:
+            return [read_single_subject(mapping)]
 
         # Multi-subject workbooks: read every detected sheet from this one
         # already-open ZIP archive. Before this, a 19-subject file was opened
@@ -1732,18 +1747,7 @@ def build_subject_uploads(path: Path, filename: str, grade: int = 6) -> list[Sub
         # name in the filename (for example, "...-KH-Math.xlsx") as a fallback.
         mapping = mapping_from_filename()
         if mapping is not None:
-            if "Scoring System" not in workbook.sheetnames:
-                raise ProcessingError("An uploaded file does not contain a Scoring System sheet.")
-            scoring_sheet = workbook["Scoring System"]
-            try:
-                students = _read_subject_students_sheet(scoring_sheet)
-                sheet_teacher = ""
-            except ProcessingError:
-                students, sheet_teacher = _read_multi_subject_sheet(scoring_sheet, "Scoring System")
-            return [SubjectUpload(
-                filename, subject_name or mapping.source_subject, setting_teacher or sheet_teacher, mapping, period,
-                students,
-            )]
+            return [read_single_subject(mapping)]
         raise ProcessingError(f"{filename}: subject was not recognized from SETTINGS!F23, its filename, or its worksheet names.")
     finally:
         workbook.close()
