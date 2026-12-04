@@ -685,7 +685,7 @@ def report_values(
 
     # Attendance is taken from the same scoring sheet as the student and scores.
     # Its fixed order is school days, excused, unexcused, total absences, tardy,
-    # and presence percentage.
+    # and the presence value read from the source workbook.
     attendance_fields = (
         "ATTENDANCE_TOTAL_SCHOOL_DAYS",
         "ATTENDANCE_EXCUSED_ABSENCES",
@@ -1500,7 +1500,7 @@ def generate_pdf_report_cards(
             release_memory()
 
         uploads.clear()
-        archive_base = job_dir / f"Grade-{config.label.replace(' ', '')}-Student-Report-Cards"
+        archive_base = job_dir / Path(reports_filename(grade)).stem
         archive = Path(shutil.make_archive(str(archive_base), "zip", reports_dir))
         return archive, student_count, "PDF", None
 
@@ -1579,7 +1579,7 @@ def generate_pdf_report_cards(
         release_memory()
 
     uploads.clear()
-    archive_base = job_dir / f"Grade-{config.label.replace(' ', '')}-Student-Report-Cards"
+    archive_base = job_dir / Path(reports_filename(grade)).stem
     archive = Path(shutil.make_archive(str(archive_base), "zip", reports_dir))
     return archive, student_count, "PDF", None
 
@@ -1645,8 +1645,7 @@ def generate_report_cards(
             report_card_memory(f"after-pdf-branding:{pdf_path.name}")
     for docx_path in reports_dir.glob("*.docx"):
         docx_path.unlink()
-    config = load_grade_config(grade)
-    archive_base = job_dir / f"Grade-{config.label.replace(' ', '')}-Student-Report-Cards"
+    archive_base = job_dir / Path(reports_filename(grade)).stem
     archive = Path(shutil.make_archive(str(archive_base), "zip", reports_dir))
     return archive, student_count, report_format, conversion_warning
 
@@ -1654,6 +1653,17 @@ def generate_report_cards(
 def build_subject_uploads(path: Path, filename: str, grade: int = 6) -> list[SubjectUpload]:
     config = load_grade_config(grade)
     mapping_by_source = config.mapping_by_source_subject
+
+    def mapping_from_filename() -> SubjectMapping | None:
+        normalized_filename = "".join(c for c in Path(filename).stem.casefold() if c.isalnum())
+        candidates = []
+        for subject_mapping in config.subjects:
+            for label in (subject_mapping.label, subject_mapping.source_subject, *subject_mapping.source_aliases):
+                normalized_label = "".join(c for c in label.casefold() if c.isalnum())
+                if len(normalized_label) >= 5 and normalized_label in normalized_filename:
+                    candidates.append((len(normalized_label), subject_mapping))
+        return max(candidates, key=lambda item: item[0])[1] if candidates else None
+
     workbook = load_workbook(path, read_only=True, data_only=True)
     try:
         if "SETTINGS" not in workbook.sheetnames:
@@ -1669,9 +1679,17 @@ def build_subject_uploads(path: Path, filename: str, grade: int = 6) -> list[Sub
         if mapping is not None:
             if "Scoring System" not in workbook.sheetnames:
                 raise ProcessingError("An uploaded file does not contain a Scoring System sheet.")
+            scoring_sheet = workbook["Scoring System"]
+            try:
+                students = _read_subject_students_sheet(scoring_sheet)
+                sheet_teacher = ""
+            except ProcessingError:
+                # Some standalone subject books place Total and Letter Grade
+                # in different columns from the standard AM9 layout.
+                students, sheet_teacher = _read_multi_subject_sheet(scoring_sheet, "Scoring System")
             return [SubjectUpload(
-                filename, subject_name, setting_teacher, mapping, period,
-                _read_subject_students_sheet(workbook["Scoring System"]),
+                filename, subject_name or mapping.source_subject, setting_teacher or sheet_teacher, mapping, period,
+                students,
             )]
 
         # Multi-subject workbooks: read every detected sheet from this one
@@ -1687,13 +1705,31 @@ def build_subject_uploads(path: Path, filename: str, grade: int = 6) -> list[Sub
             for mapping in config.subjects
             if mapping.key in detected_by_key
         ]
-        if not detected:
-            raise ProcessingError(f"{filename}: Subject is blank in SETTINGS!F23 and no supported subject sheets were found.")
-        results: list[SubjectUpload] = []
-        for sheet_name, subject_mapping in detected:
-            students, sheet_teacher = _read_multi_subject_sheet(workbook[sheet_name], sheet_name)
-            results.append(SubjectUpload(filename, sheet_name, sheet_teacher or setting_teacher, subject_mapping, period, students))
-        return results
+        if detected:
+            results: list[SubjectUpload] = []
+            for sheet_name, subject_mapping in detected:
+                students, sheet_teacher = _read_multi_subject_sheet(workbook[sheet_name], sheet_name)
+                results.append(SubjectUpload(filename, sheet_name, sheet_teacher or setting_teacher, subject_mapping, period, students))
+            return results
+
+        # Standalone subject workbooks sometimes leave SETTINGS!F23 blank or
+        # put a generic label such as "Khmer" there. Use an explicit subject
+        # name in the filename (for example, "...-KH-Math.xlsx") as a fallback.
+        mapping = mapping_from_filename()
+        if mapping is not None:
+            if "Scoring System" not in workbook.sheetnames:
+                raise ProcessingError("An uploaded file does not contain a Scoring System sheet.")
+            scoring_sheet = workbook["Scoring System"]
+            try:
+                students = _read_subject_students_sheet(scoring_sheet)
+                sheet_teacher = ""
+            except ProcessingError:
+                students, sheet_teacher = _read_multi_subject_sheet(scoring_sheet, "Scoring System")
+            return [SubjectUpload(
+                filename, subject_name or mapping.source_subject, setting_teacher or sheet_teacher, mapping, period,
+                students,
+            )]
+        raise ProcessingError(f"{filename}: subject was not recognized from SETTINGS!F23, its filename, or its worksheet names.")
     finally:
         workbook.close()
 
@@ -1878,11 +1914,9 @@ def build_report_uploads_from_scoring_workbook(
         if not {"khmer", "english", "overall"}.issubset(summary_sections):
             raise ProcessingError(f"{sheet_name}: report average sections are missing from the scoring workbook.")
 
-        def display_value(value: Any, *, percentage: bool = False) -> str:
+        def display_value(value: Any) -> str:
             if value in (None, ""):
                 return ""
-            if percentage and isinstance(value, (int, float)):
-                return f"{value * 100:.0f}%" if abs(value) <= 1 else f"{value:.0f}%"
             if isinstance(value, float) and value.is_integer():
                 return str(int(value))
             return str(value).strip()
@@ -1946,7 +1980,7 @@ def build_report_uploads_from_scoring_workbook(
             attendance_values = (
                 display_value(days), display_value(excused), display_value(unexcused),
                 display_value(total_absences), display_value(tardiness),
-                display_value(presence_value, percentage=True),
+                display_value(presence_value),
             )
             card_fields: dict[str, str] = {}
             for section, prefix in (("khmer", "AVERAGE_KHMER"), ("english", "AVERAGE_ENGLISH"), ("overall", "OVERALL")):
@@ -2210,23 +2244,13 @@ def merge_attendance_upload(
                 raise ProcessingError("Attendance workbook contains more than one row for the same student.")
             matched_indexes.add(index)
             values = [record[key] for key in ("school_days", "excused", "unexcused", "absences", "tardiness")]
-            days, present = record["school_days"], record["presence"]
-            try:
-                days_number = float(days)
-                present_number = float(present)
-                percentage = present_number * 100 if 0 <= present_number <= 1 else (
-                    present_number / days_number * 100 if days_number > 0 else None
-                )
-                presence = f"{percentage:.0f}%" if percentage is not None else ""
-            except (TypeError, ValueError):
-                presence = ""
             def attendance_text(value: Any) -> str:
                 if value in (None, ""):
                     return ""
                 if isinstance(value, float) and value.is_integer():
                     return str(int(value))
                 return str(value).strip()
-            attendance = tuple(attendance_text(value) for value in values) + (presence,)
+            attendance = tuple(attendance_text(value) for value in values) + (attendance_text(record["presence"]),)
             updated[index] = replace(updated[index], attendance=attendance)
 
         if not matched_indexes:
@@ -2258,12 +2282,12 @@ def print_stages(grade: int = 6) -> dict[str, dict[str, Any]]:
 def output_filename(grade: int = 6) -> str:
     config = load_grade_config(grade)
     extension = Path(config.scoring_template).suffix or ".xlsm"
-    return f"G{config.grade} Scoring System Final 2024-2025-MLCIS{extension}"
+    return f"G{config.grade} Scoring System Final 2026-2027-MLCIS{extension}"
 
 
 def reports_filename(grade: int = 6) -> str:
     config = load_grade_config(grade)
-    return f"Grade-{config.label.replace(' ', '')}-Student-Report-Cards.zip"
+    return f"Report Card G{config.grade}.zip"
 
 
 def save_report_context(job_dir: Path, academic_year: str, period: str, grade: int) -> None:
