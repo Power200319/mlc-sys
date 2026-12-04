@@ -112,6 +112,7 @@ def generate_reports(request):
     try:
         job_id = request.POST.get("job_id", "")
         scoring_workbook = request.FILES.get("scoring_workbook")
+        attendance_workbook = request.FILES.get("attendance_workbook")
         if not job_id:
             return JsonResponse(
                 generate_reports_from_scoring_upload(
@@ -120,12 +121,14 @@ def generate_reports(request):
                     request.POST.get("period", ""),
                     request.POST.get("academic_year", ""),
                     request.POST.get("branch", ""),
+                    attendance_workbook,
                 ),
                 status=201,
             )
         return JsonResponse(
             generate_reports_for_job(
-                job_id, grade, request.POST.get("branch", ""), scoring_workbook
+                job_id, grade, request.POST.get("branch", ""), scoring_workbook,
+                attendance_workbook,
             ),
             status=201,
         )

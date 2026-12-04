@@ -1702,7 +1702,8 @@ def build_report_uploads_from_scoring_workbook(
     workbook_path: Path,
     grade: int,
     period: str,
-) -> list[SubjectUpload]:
+    attendance_workbook=None,
+) -> tuple[list[SubjectUpload], list[str]]:
     """Read card inputs from the generated scoring workbook, the report source of truth."""
     config = load_grade_config(grade)
     sheet_name = config.period_sheets.get(period)
@@ -1911,6 +1912,7 @@ def build_report_uploads_from_scoring_workbook(
                 ) from error
 
         students: list[Student] = []
+        attendance_warnings: list[str] = []
         scores_by_key: dict[str, list[float | None]] = {subject.key: [] for subject in config.subjects}
         first_student_row = 15
         for row_number, row_values in enumerate(
@@ -1988,6 +1990,10 @@ def build_report_uploads_from_scoring_workbook(
                 scores_by_key[subject.key].append(read_score(row_values, subject.key, name))
         if not students:
             raise ProcessingError(f"The {sheet_name} scoring sheet has no student rows.")
+
+        if attendance_workbook is not None:
+            workbook.close()
+            students, attendance_warnings = merge_attendance_upload(students, attendance_workbook)
 
         # openpyxl does not calculate Excel formulas. Some valid scoring
         # workbooks have raw marks but no saved formula results. Preserve every
@@ -2086,7 +2092,155 @@ def build_report_uploads_from_scoring_workbook(
                 source_period=period,
                 students=subject_students,
             ))
-        return result
+        return result, attendance_warnings
+    finally:
+        workbook.close()
+
+
+def normalize_student_identity(value: Any) -> str:
+    """Normalize an ID or name for matching an attendance roster."""
+    return "".join(character for character in str(value or "").casefold() if character.isalnum())
+
+
+def normalize_student_id(value: Any) -> str:
+    if isinstance(value, (int, float)) and float(value).is_integer():
+        value = str(int(value))
+    elif isinstance(value, str) and re.fullmatch(r"\d+\.0+", value.strip()):
+        value = value.strip().split(".", 1)[0]
+    normalized = normalize_student_identity(value)
+    if normalized.isdigit():
+        normalized = normalized.lstrip("0") or "0"
+    return normalized
+
+
+def merge_attendance_upload(
+    students: list[Student], attendance_workbook,
+) -> tuple[list[Student], list[str]]:
+    """Overlay attendance values from a class attendance workbook by student ID, then name."""
+    if not is_xlsx_upload(attendance_workbook):
+        raise ProcessingError("Attendance file must be a valid .xlsx workbook.")
+    workbook = load_workbook(attendance_workbook, read_only=True, data_only=True)
+    try:
+        aliases = {
+            "student_id": {"studentid", "id", "អត្តលេខ"},
+            "english_name": {"studentsname", "studentname", "fullname", "englishname"},
+            "khmer_name": {"khmername", "fullnameinkhmer", "គោតនាមនិងនាម"},
+            "school_days": {"numberofschooldays", "numberoftotalschooldays", "totalschoolday", "totalschooldays", "schooldays", "ចំនួនថ្ងៃរៀនសរុប"},
+            "excused": {"excusedabsences", "authorizedabsences", "totalexcuse", "totalexcused", "អវត្តមានមានច្បាប់"},
+            "unexcused": {"unexcusedabsences", "unauthorizedabsences", "totalunexcused", "អវត្តមានអត់ច្បាប់"},
+            "absences": {"totalabsences", "absencestotal", "អវត្តមានសរុប"},
+            "tardiness": {"timestardy", "numberlate", "tardiness", "tardy", "ចំនួនយឺត"},
+            "presence": {"totalpresence", "overallpresence", "dayspresent", "វត្តមានសរុប"},
+        }
+        found_records: list[dict[str, Any]] = []
+        saw_valid_sheet = False
+        required = {"school_days", "excused", "unexcused", "absences", "tardiness", "presence"}
+        for sheet in workbook.worksheets:
+            columns: dict[str, int] = {}
+            header_row_number = None
+            for row_number, row in enumerate(sheet.iter_rows(min_row=1, max_row=12, values_only=True), start=1):
+                candidate: dict[str, int] = {}
+                for index, value in enumerate(row):
+                    label = normalize_student_identity(value)
+                    for field_name, names in aliases.items():
+                        if label in {normalize_student_identity(name) for name in names}:
+                            candidate.setdefault(field_name, index)
+                if required.issubset(candidate) and ({"student_id", "english_name", "khmer_name"} & candidate.keys()):
+                    columns = candidate
+                    header_row_number = row_number
+                    break
+            if header_row_number is None:
+                continue
+            saw_valid_sheet = True
+            identity_columns = {key for key in ("student_id", "english_name", "khmer_name") if key in columns}
+            if not identity_columns:
+                continue
+            for row in sheet.iter_rows(min_row=header_row_number + 1, values_only=True):
+                def value_for(field_name: str):
+                    index = columns.get(field_name)
+                    return row[index] if index is not None and index < len(row) else None
+                student_id = value_for("student_id")
+                english_name = value_for("english_name")
+                khmer_name = value_for("khmer_name")
+                if not normalize_student_id(student_id) and not normalize_student_identity(english_name) and not normalize_student_identity(khmer_name):
+                    continue
+                found_records.append({
+                    "student_id": student_id,
+                    "english_name": english_name,
+                    "khmer_name": khmer_name,
+                    "school_days": value_for("school_days"),
+                    "excused": value_for("excused"),
+                    "unexcused": value_for("unexcused"),
+                    "absences": value_for("absences"),
+                    "tardiness": value_for("tardiness"),
+                    "presence": value_for("presence"),
+                })
+        if not saw_valid_sheet:
+            expected = "student ID/name, school days, excused/unexcused absences, total absences, tardiness, and presence"
+            raise ProcessingError(f"Attendance workbook headers were not recognized. Include columns for {expected}.")
+        if not found_records:
+            raise ProcessingError("No student attendance rows were found in the uploaded workbook.")
+
+        by_id: dict[str, list[int]] = {}
+        by_name: dict[str, list[int]] = {}
+        for index, student in enumerate(students):
+            student_id = normalize_student_id(student.student_id)
+            if student_id:
+                by_id.setdefault(student_id, []).append(index)
+            for name in (student.english_name, student.khmer_name):
+                normalized_name = normalize_student_identity(name)
+                if normalized_name:
+                    by_name.setdefault(normalized_name, []).append(index)
+
+        updated = list(students)
+        matched_indexes: set[int] = set()
+        unmatched_count = 0
+        for record in found_records:
+            student_id = normalize_student_id(record["student_id"])
+            candidate_indexes = by_id.get(student_id, []) if student_id else []
+            if not candidate_indexes:
+                names = [normalize_student_identity(record[name]) for name in ("english_name", "khmer_name")]
+                candidates = {index for name in names if name for index in by_name.get(name, [])}
+                candidate_indexes = sorted(candidates)
+            if len(candidate_indexes) != 1:
+                unmatched_count += 1
+                continue
+            index = candidate_indexes[0]
+            if index in matched_indexes:
+                raise ProcessingError("Attendance workbook contains more than one row for the same student.")
+            matched_indexes.add(index)
+            values = [record[key] for key in ("school_days", "excused", "unexcused", "absences", "tardiness")]
+            days, present = record["school_days"], record["presence"]
+            try:
+                days_number = float(days)
+                present_number = float(present)
+                percentage = present_number * 100 if 0 <= present_number <= 1 else (
+                    present_number / days_number * 100 if days_number > 0 else None
+                )
+                presence = f"{percentage:.0f}%" if percentage is not None else ""
+            except (TypeError, ValueError):
+                presence = ""
+            def attendance_text(value: Any) -> str:
+                if value in (None, ""):
+                    return ""
+                if isinstance(value, float) and value.is_integer():
+                    return str(int(value))
+                return str(value).strip()
+            attendance = tuple(attendance_text(value) for value in values) + (presence,)
+            updated[index] = replace(updated[index], attendance=attendance)
+
+        if not matched_indexes:
+            raise ProcessingError("No students in the attendance workbook matched the scoring workbook by student ID or name.")
+        warnings = []
+        unmatched_students = len(students) - len(matched_indexes)
+        if unmatched_count or unmatched_students:
+            warnings.append(
+                f"Attendance matched {len(matched_indexes)} of {len(students)} report-card students "
+                f"from {len(found_records)} uploaded rows. {unmatched_count} uploaded row(s) did not match, "
+                f"and {unmatched_students} report-card student(s) were not listed; those cards keep attendance "
+                "from the scoring workbook."
+            )
+        return updated, warnings
     finally:
         workbook.close()
 
@@ -2122,7 +2276,13 @@ def save_report_context(job_dir: Path, academic_year: str, period: str, grade: i
     (job_dir / "report-context.json").write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
 
 
-def generate_reports_for_job(job_id: str, grade: int, branch: str = "", scoring_workbook=None) -> dict[str, Any]:
+def generate_reports_for_job(
+    job_id: str,
+    grade: int,
+    branch: str = "",
+    scoring_workbook=None,
+    attendance_workbook=None,
+) -> dict[str, Any]:
     """Generate report cards only after the teacher has reviewed scoring."""
     if not re.fullmatch(r"[0-9a-f]{32}", job_id or ""):
         raise ProcessingError("Scoring review session was not found.")
@@ -2158,7 +2318,9 @@ def generate_reports_for_job(job_id: str, grade: int, branch: str = "", scoring_
         with reviewed_path.open("wb") as destination:
             for chunk in scoring_workbook.chunks():
                 destination.write(chunk)
-        uploads = build_report_uploads_from_scoring_workbook(reviewed_path, grade, period)
+        uploads, attendance_warnings = build_report_uploads_from_scoring_workbook(
+            reviewed_path, grade, period, attendance_workbook
+        )
     finally:
         reviewed_path.unlink(missing_ok=True)
     release_memory()
@@ -2168,7 +2330,7 @@ def generate_reports_for_job(job_id: str, grade: int, branch: str = "", scoring_
         "report_cards": {"available": True, "filename": archive.name, "count": count, "format": report_format,
                          "branch": branch,
                          "download": f"/api/download/{job_id}/report_cards/"},
-        "warnings": [warning] if warning else [],
+        "warnings": attendance_warnings + ([warning] if warning else []),
     }
 
 
@@ -2178,6 +2340,7 @@ def generate_reports_from_scoring_upload(
     period: str,
     academic_year: str,
     branch: str,
+    attendance_workbook=None,
 ) -> dict[str, Any]:
     """Create report cards directly from an existing, reviewed scoring workbook."""
     config = load_grade_config(grade)
@@ -2185,6 +2348,8 @@ def generate_reports_from_scoring_upload(
         raise ProcessingError(f"Choose one of these quarters: {', '.join(config.periods)}.")
     if not is_scoring_workbook_upload(scoring_workbook):
         raise ProcessingError("Choose a valid .xlsm scoring workbook.")
+    if attendance_workbook is not None and not is_xlsx_upload(attendance_workbook):
+        raise ProcessingError("Attendance file must be a valid .xlsx workbook.")
     if not academic_year.strip():
         raise ProcessingError("Enter the academic year shown on the report card.")
     if branch not in config.report_branches:
@@ -2199,7 +2364,7 @@ def generate_reports_from_scoring_upload(
             for chunk in scoring_workbook.chunks():
                 destination.write(chunk)
         save_report_context(job_dir, academic_year.strip(), period, grade)
-        result = generate_reports_for_job(job_id, grade, branch, scoring_workbook)
+        result = generate_reports_for_job(job_id, grade, branch, scoring_workbook, attendance_workbook)
         result.update({
             "job_id": job_id,
             "grade": grade,

@@ -26,6 +26,7 @@ const App = () => {
   const [directBranch, setDirectBranch] = useState('PL')
   const [academicYear, setAcademicYear] = useState('2026-2027')
   const [directScoringFile, setDirectScoringFile] = useState<File | null>(null)
+  const [directAttendanceFile, setDirectAttendanceFile] = useState<File | null>(null)
   const [scoringWorkbook, setScoringWorkbook] = useState<File | null>(null)
   const [generatingReports, setGeneratingReports] = useState(false)
 
@@ -99,6 +100,7 @@ const App = () => {
     clearAllFiles()
     setScoringWorkbook(null)
     setDirectScoringFile(null)
+    setDirectAttendanceFile(null)
     setError('')
     reset()
   }
@@ -163,6 +165,7 @@ const App = () => {
     data.append('branch', directBranch)
     data.append('academic_year', academicYear.trim())
     data.append('scoring_workbook', directScoringFile)
+    if (directAttendanceFile) data.append('attendance_workbook', directAttendanceFile)
     try {
       const apiBase = import.meta.env.VITE_API_BASE_URL || ''
       const response = await fetch(`${apiBase}/api/generate-reports/`, { method: 'POST', body: data })
@@ -186,6 +189,33 @@ const App = () => {
         },
       }
       finishProcessing(true, directResult)
+    } catch (requestError) {
+      setError(requestError instanceof Error ? requestError.message : 'Student card generation failed.')
+    } finally {
+      setGeneratingReports(false)
+    }
+  }
+
+  const generateReportsFromReview = async (branch: string, reviewedWorkbook: File, attendanceFile?: File | null) => {
+    if (!result) return
+    setGeneratingReports(true)
+    setError('')
+    const data = new FormData()
+    data.append('job_id', result.job_id)
+    data.append('grade', String(result.grade))
+    data.append('branch', branch)
+    data.append('scoring_workbook', reviewedWorkbook)
+    if (attendanceFile) data.append('attendance_workbook', attendanceFile)
+    try {
+      const apiBase = import.meta.env.VITE_API_BASE_URL || ''
+      const response = await fetch(`${apiBase}/api/generate-reports/`, { method: 'POST', body: data })
+      const payload = await response.json()
+      if (!response.ok) throw new Error(payload.error || 'Student card generation failed.')
+      finishProcessing(true, {
+        ...result,
+        warnings: [...result.warnings, ...(payload.warnings || [])],
+        outputs: { ...result.outputs, report_cards: payload.report_cards },
+      })
     } catch (requestError) {
       setError(requestError instanceof Error ? requestError.message : 'Student card generation failed.')
     } finally {
@@ -264,6 +294,15 @@ const App = () => {
               }} />
               <span className="direct-report-file-name">Scores and credits are read from this workbook. Saved Excel results are used when available; missing formula results are filled from the scoring marks and credit scale.</span>
               {directScoringFile && <span className="direct-report-file-name">Selected: {directScoringFile.name}</span>}
+              <label htmlFor="direct-attendance-file">Attendance Workbook (.xlsx, optional)</label>
+              <input id="direct-attendance-file" type="file" accept=".xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" disabled={generatingReports} onChange={(event) => {
+                const file = event.currentTarget.files?.[0] || null
+                setDirectAttendanceFile(file && file.name.toLowerCase().endsWith('.xlsx') ? file : null)
+                event.currentTarget.value = ''
+                setError('')
+              }} />
+              <span className="direct-report-file-name">Optional: upload class attendance to fill each student’s attendance fields by ID. Without it, attendance comes from the scoring workbook.</span>
+              {directAttendanceFile && <span className="direct-report-file-name">Selected: {directAttendanceFile.name}</span>}
               <button type="button" className="btn btn-primary" onClick={generateDirectReports} disabled={generatingReports || !directScoringFile || !directBranch || !academicYear.trim()}>
                 {generatingReports ? 'Generating Student Cards…' : 'Generate Report Cards'}
               </button>
@@ -279,7 +318,12 @@ const App = () => {
               label={selectedPackage.label}
             />}
 
-            {result && <ResultSection key={result.job_id} result={result} generatingReports={generatingReports} />}
+            {result && <ResultSection
+              key={result.job_id}
+              result={result}
+              onGenerateReports={inputMode === 'e-grade' ? generateReportsFromReview : undefined}
+              generatingReports={generatingReports}
+            />}
           </section>
         </div>
       </main>

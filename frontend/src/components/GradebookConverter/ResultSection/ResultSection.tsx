@@ -5,7 +5,7 @@ import './ResultSection.css'
 
 export interface ResultSectionProps {
   result: Result
-  onGenerateReports?: (branch: string, scoringWorkbook: File) => void
+  onGenerateReports?: (branch: string, scoringWorkbook: File, attendanceWorkbook?: File | null) => void
   generatingReports?: boolean
 }
 
@@ -14,6 +14,7 @@ export const ResultSection = ({ result, onGenerateReports, generatingReports = f
   const [branchPickerOpen, setBranchPickerOpen] = useState(false)
   const [selectedBranch, setSelectedBranch] = useState(branches[0]?.value || '')
   const [reviewedScoringWorkbook, setReviewedScoringWorkbook] = useState<File | null>(null)
+  const [attendanceWorkbook, setAttendanceWorkbook] = useState<File | null>(null)
 
   const scoringOutput = result.outputs.scoring
   const reportOutput = result.outputs.report_cards
@@ -153,13 +154,28 @@ export const ResultSection = ({ result, onGenerateReports, generatingReports = f
               <span className="report-branch-template-hint">
                 {reviewedScoringWorkbook ? `Selected: ${reviewedScoringWorkbook.name}. Saved formula results will be used when present.` : 'Download and select the scoring workbook (.xlsm) to generate cards from its scores and credits.'}
               </span>
+              <label htmlFor="attendance-workbook">Attendance workbook (.xlsx, optional)</label>
+              <input
+                id="attendance-workbook"
+                type="file"
+                accept=".xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+                onChange={(event) => {
+                  const file = event.currentTarget.files?.[0] || null
+                  setAttendanceWorkbook(file && file.name.toLowerCase().endsWith('.xlsx') ? file : null)
+                  event.currentTarget.value = ''
+                }}
+                disabled={generatingReports}
+              />
+              <span className="report-branch-template-hint">
+                {attendanceWorkbook ? `Selected: ${attendanceWorkbook.name}. Student attendance will be matched by ID, then name.` : 'Without an attendance file, the card uses attendance from the scoring workbook.'}
+              </span>
               {branches.length === 0 && <span>No report-card branches are configured for this grade.</span>}
               <div className="report-branch-actions">
                 <button type="button" className="btn btn-secondary btn-sm" onClick={() => setBranchPickerOpen(false)} disabled={generatingReports}>Cancel</button>
                 <button
                   type="button"
                   className="btn btn-primary btn-sm"
-                  onClick={() => reviewedScoringWorkbook && onGenerateReports(selectedBranch, reviewedScoringWorkbook)}
+                  onClick={() => reviewedScoringWorkbook && onGenerateReports(selectedBranch, reviewedScoringWorkbook, attendanceWorkbook)}
                   disabled={generatingReports || !selectedBranch || !reviewedScoringWorkbook}
                 >
                   {generatingReports ? 'Generating Student Cards…' : `Generate for ${selectedBranch || 'branch'}`}
