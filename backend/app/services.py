@@ -603,7 +603,6 @@ def report_values(
     student_index: int,
     uploads: list[SubjectUpload],
     academic_year: str,
-    class_size: int,
     grade: int = 6,
 ) -> dict[str, str]:
     config = load_grade_config(grade)
@@ -623,7 +622,7 @@ def report_values(
         cell_map.get("student_id", "F4"): roster_student.student_id,
         cell_map.get("khmer_name", "F3"): roster_student.khmer_name,
         cell_map.get("academic_year", "ACADEMIC_YEAR"): academic_year,
-        "F1": str(roster_student.number or student_index + 1),
+        "F1": str(roster_student.number) if roster_student.number is not None else "",
         "F6": roster_student.group,
         "STUDENT_NAME": roster_student.english_name,
         "KHMER_NAME": roster_student.khmer_name,
@@ -645,16 +644,13 @@ def report_values(
     for idx, (key, score, grade_letter, subject) in enumerate(zip(
         config.subject_score_keys, scores, grades, config.subjects
     )):
-        # A student can be present in the scoring roster while a subject mark
-        # is still blank. On the card, show that missing mark as zero so the
-        # student is retained across all subject rows.
-        card_score = 0.0 if score is None else score
-        card_grade = grade_letter or config.letter_grade(card_score)
-        values[f"SUBJECT_{key}_SCORE"] = f"{card_score:.2f}"
-        values[f"SUBJECT_{key}_GRADE"] = card_grade
+        # Keep blank scoring cells blank; the card mirrors saved scoring data.
+        card_score = f"{score:.2f}" if score is not None else ""
+        values[f"SUBJECT_{key}_SCORE"] = card_score
+        values[f"SUBJECT_{key}_GRADE"] = grade_letter
         values[f"SUBJECT_{key}_CREDIT"] = card_fields.get(f"SUBJECT_{key}_CREDIT", "")
-        values[f"F{7 + idx}"] = f"{card_score:.2f}"
-        values[f"F{7 + idx + 16}"] = card_grade
+        values[f"F{7 + idx}"] = card_score
+        values[f"F{7 + idx + 16}"] = grade_letter
         values[f"F{7 + idx + 32}"] = card_fields.get(f"SUBJECT_{key}_CREDIT", "")
 
     # Khmer aggregate
@@ -673,14 +669,14 @@ def report_values(
     values[cell_map.get("overall_grade", "F103")] = card_fields.get("OVERALL_GRADE", "")
     values[cell_map.get("gpa", "F104")] = card_fields.get("GPA", "")
     values[cell_map.get("rank", "F105")] = card_fields.get("RANK", "")
-    values[cell_map.get("class_size", "F107")] = card_fields.get("CLASS_SIZE", str(class_size))
+    values[cell_map.get("class_size", "F107")] = card_fields.get("CLASS_SIZE", "")
     values.update({
         "OVERALL_AVERAGE": card_fields.get("OVERALL", ""),
         "OVERALL_GRADE": card_fields.get("OVERALL_GRADE", ""),
         "GPA": card_fields.get("GPA", ""),
         "TOTAL_CREDITS": card_fields.get("TOTAL_CREDITS", ""),
         "RANK": card_fields.get("RANK", ""),
-        "CLASS_SIZE": card_fields.get("CLASS_SIZE", str(class_size)),
+        "CLASS_SIZE": card_fields.get("CLASS_SIZE", ""),
     })
 
     # Attendance is taken from the same scoring sheet as the student and scores.
@@ -1460,7 +1456,7 @@ def generate_pdf_report_cards(
             return (x0, top + max(1.0, (bottom - top - height) / 2), x1, top + max(1.0, (bottom - top - height) / 2) + height)
 
         for index in range(student_count):
-            values = report_values(index, uploads, academic_year, student_count, grade)
+            values = report_values(index, uploads, academic_year, grade)
             output = reports_dir / f"{index + 1:02d}-{safe_filename(values.get('STUDENT_NAME', 'student'))}.pdf"
             document = fitz.open(template_path)
             page = document[0]
@@ -1513,7 +1509,7 @@ def generate_pdf_report_cards(
         raise ProcessingError("The G1-G3 PDF template does not match the configured subject list.")
 
     for index in range(student_count):
-        values = report_values(index, uploads, academic_year, student_count, grade)
+        values = report_values(index, uploads, academic_year, grade)
         output = reports_dir / f"{index + 1:02d}-{safe_filename(values.get('STUDENT_NAME', 'student'))}.pdf"
         document = fitz.open(template_path)
         page = document[0]
@@ -1608,7 +1604,7 @@ def generate_report_cards(
     # the roster before LibreOffice starts. The dictionaries are much smaller
     # than retaining every subject's Student objects through PDF export.
     values_by_student = [
-        report_values(index, uploads, academic_year, student_count, grade)
+        report_values(index, uploads, academic_year, grade)
         for index in range(student_count)
     ]
     uploads.clear()
@@ -2040,6 +2036,8 @@ def build_report_uploads_from_scoring_workbook(
                 card_fields=card_fields,
             ))
             for subject in config.subjects:
+                # Read the saved mark from the scoring workbook without deriving
+                # letter grades or aggregate results in the report-card flow.
                 scores_by_key[subject.key].append(read_score(row_values, subject.key, name))
         if not students:
             raise ProcessingError(f"The {sheet_name} scoring sheet has no student rows.")
@@ -2047,88 +2045,6 @@ def build_report_uploads_from_scoring_workbook(
         if attendance_workbook is not None:
             workbook.close()
             students, attendance_warnings = merge_attendance_upload(students, attendance_workbook)
-
-        # openpyxl does not calculate Excel formulas. Some valid scoring
-        # workbooks have raw marks but no saved formula results. Preserve every
-        # stored Excel result above; fill only missing result cells using the
-        # same score thresholds, credits, and weighted formula as the workbook.
-        def format_result(value: float | None) -> str:
-            return f"{value:.2f}" if value is not None else ""
-
-        def weighted_average(
-            keys: set[str],
-            score_by_key: dict[str, float | None],
-            *,
-            gate_on_first: bool = True,
-        ) -> float | None:
-            # The workbook's Khmer and English average formulas return blank
-            # when the first subject in that section has no mark.
-            ordered = [subject.key for subject in config.subjects if subject.key in keys]
-            if not ordered or (gate_on_first and score_by_key.get(ordered[0]) is None):
-                return None
-            weighted = [
-                (score_by_key[key], actual_credits[key])
-                for key in ordered
-                if score_by_key.get(key) is not None and actual_credits.get(key, 0) > 0
-            ]
-            credit_total = sum(credit for _, credit in weighted)
-            return sum(score * credit for score, credit in weighted) / credit_total if credit_total else None
-
-        def weighted_gpa(keys: set[str], score_by_key: dict[str, float | None]) -> float | None:
-            weighted_points = []
-            for subject in config.subjects:
-                if subject.key not in keys:
-                    continue
-                score = score_by_key.get(subject.key)
-                if score is None:
-                    continue
-                letter = config.letter_grade(score)
-                weighted_points.append((config.grade_point(letter), actual_credits[subject.key]))
-            credit_total = sum(credit for _, credit in weighted_points)
-            return sum(points * credit for points, credit in weighted_points) / credit_total if credit_total else None
-
-        student_scores = [
-            {key: subject_scores[index] for key, subject_scores in scores_by_key.items()}
-            for index in range(len(students))
-        ]
-        khmer_averages = [weighted_average(khmer_keys, scores) for scores in student_scores]
-        english_averages = [weighted_average(english_keys, scores) for scores in student_scores]
-        overall_averages = [
-            weighted_average(set(config.subject_score_keys), scores, gate_on_first=False)
-            for scores in student_scores
-        ]
-        for index, student in enumerate(students):
-            fields = student.card_fields
-            scores = student_scores[index]
-            for subject in config.subjects:
-                score = scores.get(subject.key)
-                grade_key = f"SUBJECT_{subject.key}_GRADE"
-                if score is not None and not fields.get(grade_key):
-                    fields[grade_key] = config.letter_grade(score)
-            averages = (
-                ("AVERAGE_KHMER", "AVERAGE_GRADE_KHMER", "GPA_KHMER", "CREDITS_KHMER", khmer_keys, khmer_averages[index]),
-                ("AVERAGE_ENGLISH", "AVERAGE_GRADE_ENGLISH", "GPA_ENGLISH", "CREDITS_ENGLISH", english_keys, english_averages[index]),
-                ("OVERALL", "OVERALL_GRADE", "GPA", "TOTAL_CREDITS", set(config.subject_score_keys), overall_averages[index]),
-            )
-            for average_key, letter_key, gpa_key, credits_key, subject_keys, average in averages:
-                if not fields.get(average_key) and average is not None:
-                    fields[average_key] = format_result(average)
-                if not fields.get(letter_key) and average is not None:
-                    fields[letter_key] = config.letter_grade(average)
-                if not fields.get(gpa_key):
-                    fields[gpa_key] = format_result(weighted_gpa(subject_keys, scores))
-                if not fields.get(credits_key):
-                    credits = sum(
-                        actual_credits[key] for key in subject_keys
-                        if scores.get(key) is not None
-                    )
-                    fields[credits_key] = str(credits) if credits else ""
-            if not fields.get("CLASS_SIZE"):
-                fields["CLASS_SIZE"] = str(len(students))
-            if not fields.get("RANK") and overall_averages[index] is not None:
-                fields["RANK"] = str(
-                    1 + sum(value > overall_averages[index] for value in overall_averages if value is not None)
-                )
 
         result: list[SubjectUpload] = []
         for subject in config.subjects:

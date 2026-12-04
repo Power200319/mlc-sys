@@ -292,7 +292,7 @@ const App = () => {
                 event.currentTarget.value = ''
                 setError('')
               }} />
-              <span className="direct-report-file-name">Scores and credits are read from this workbook. Saved Excel results are used when available; missing formula results are filled from the scoring marks and credit scale.</span>
+              <span className="direct-report-file-name">Report-card data is copied from this scoring workbook without recalculation. If formula results are blank, open the workbook in Excel, recalculate, and save it before uploading.</span>
               {directScoringFile && <span className="direct-report-file-name">Selected: {directScoringFile.name}</span>}
               <label htmlFor="direct-attendance-file">Attendance Workbook (.xlsx, optional)</label>
               <input id="direct-attendance-file" type="file" accept=".xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" disabled={generatingReports} onChange={(event) => {
