@@ -292,7 +292,7 @@ const App = () => {
                 event.currentTarget.value = ''
                 setError('')
               }} />
-              <span className="direct-report-file-name">Report-card data is copied from this scoring workbook without recalculation. If formula results are blank, open the workbook in Excel, recalculate, and save it before uploading.</span>
+              <span className="direct-report-file-name">Report-card data comes from this scoring workbook. If saved formula results are missing, the system recalculates its existing formulas in a temporary copy; the uploaded workbook is unchanged.</span>
               {directScoringFile && <span className="direct-report-file-name">Selected: {directScoringFile.name}</span>}
               <label htmlFor="direct-attendance-file">Attendance Workbook (.xlsx, optional)</label>
               <input id="direct-attendance-file" type="file" accept=".xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" disabled={generatingReports} onChange={(event) => {

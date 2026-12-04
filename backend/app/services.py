@@ -2066,6 +2066,94 @@ def build_report_uploads_from_scoring_workbook(
         workbook.close()
 
 
+def recalculate_scoring_workbook_if_needed(
+    workbook_path: Path,
+    job_dir: Path,
+    grade: int,
+    period: str,
+) -> Path:
+    """Refresh existing scoring formulas in a temporary copy when cached results are absent."""
+    config = load_grade_config(grade)
+    sheet_name = config.period_sheets.get(period)
+    if not sheet_name:
+        return workbook_path
+
+    formulas = load_workbook(workbook_path, read_only=True, data_only=False, keep_vba=True)
+    cached = load_workbook(workbook_path, read_only=True, data_only=True, keep_vba=True)
+    needs_recalculation = False
+    try:
+        if sheet_name not in formulas.sheetnames or sheet_name not in cached.sheetnames:
+            return workbook_path
+        formula_sheet = formulas[sheet_name]
+        cached_sheet = cached[sheet_name]
+        header = next(formula_sheet.iter_rows(min_row=13, max_row=13, values_only=True), ())
+        name_column = next(
+            (index for index, value in enumerate(header)
+             if "".join(c for c in str(value or "").casefold() if c.isalnum()) == "fullname"),
+            None,
+        )
+        if name_column is None:
+            return workbook_path
+
+        formula_rows = formula_sheet.iter_rows(min_row=15, values_only=False)
+        cached_rows = cached_sheet.iter_rows(min_row=15, values_only=False)
+        for formula_row, cached_row in zip(formula_rows, cached_rows):
+            if name_column >= len(cached_row) or cached_row[name_column].value in (None, ""):
+                continue
+            if any(
+                formula_cell.data_type == "f" and cached_cell.value in (None, "")
+                for formula_cell, cached_cell in zip(formula_row, cached_row)
+            ):
+                needs_recalculation = True
+                break
+    finally:
+        formulas.close()
+        cached.close()
+
+    if not needs_recalculation:
+        return workbook_path
+
+    libreoffice = shutil.which("libreoffice") or shutil.which("soffice")
+    if not libreoffice:
+        raise ProcessingError(
+            "This scoring workbook has formulas without saved results. Open it in Excel, recalculate, "
+            "save it, and upload it again."
+        )
+
+    calculation_dir = job_dir / f".scoring-calc-{uuid.uuid4().hex}"
+    output_dir = calculation_dir / "output"
+    profile_dir = calculation_dir / "profile"
+    output_dir.mkdir(parents=True)
+    profile_dir.mkdir()
+    command = [
+        libreoffice,
+        f"-env:UserInstallation={profile_dir.resolve().as_uri()}",
+        "--headless", "--nologo", "--nofirststartwizard", "--norestore",
+        "--convert-to", "xlsx:Calc MS Excel 2007 XML",
+        "--outdir", str(output_dir), str(workbook_path),
+    ]
+    try:
+        completed = subprocess.run(command, capture_output=True, text=True, timeout=120, check=False)
+    except subprocess.TimeoutExpired as error:
+        shutil.rmtree(calculation_dir, ignore_errors=True)
+        raise ProcessingError(
+            "Recalculating the scoring workbook formulas took too long. Open it in Excel, recalculate, "
+            "save it, and upload it again."
+        ) from error
+    except OSError as error:
+        shutil.rmtree(calculation_dir, ignore_errors=True)
+        raise ProcessingError("Could not start the scoring workbook formula calculator.") from error
+    finally:
+        shutil.rmtree(profile_dir, ignore_errors=True)
+
+    calculated_path = output_dir / f"{workbook_path.stem}.xlsx"
+    if completed.returncode or not calculated_path.exists():
+        detail = (completed.stderr or completed.stdout or "LibreOffice could not recalculate the workbook.").strip()
+        shutil.rmtree(calculation_dir, ignore_errors=True)
+        raise ProcessingError(f"Could not read calculated scoring results: {detail[:220]}")
+    return calculated_path
+
+
 def normalize_student_identity(value: Any) -> str:
     """Normalize an ID or name for matching an attendance roster."""
     return "".join(character for character in str(value or "").casefold() if character.isalnum())
@@ -2273,15 +2361,19 @@ def generate_reports_for_job(
     # The JSON file supplies job metadata only.
     del context
     reviewed_path = job_dir / f".reviewed-scoring-{uuid.uuid4().hex}.xlsm"
+    calculated_path: Path | None = None
     try:
         with reviewed_path.open("wb") as destination:
             for chunk in scoring_workbook.chunks():
                 destination.write(chunk)
+        calculated_path = recalculate_scoring_workbook_if_needed(reviewed_path, job_dir, grade, period)
         uploads, attendance_warnings = build_report_uploads_from_scoring_workbook(
-            reviewed_path, grade, period, attendance_workbook
+            calculated_path, grade, period, attendance_workbook
         )
     finally:
         reviewed_path.unlink(missing_ok=True)
+        if calculated_path is not None and calculated_path != reviewed_path:
+            shutil.rmtree(calculated_path.parent.parent, ignore_errors=True)
     release_memory()
     report_card_memory("after-scoring-workbook-read")
     archive, count, report_format, warning = generate_report_cards(template, job_dir, uploads, academic_year, period, grade)
