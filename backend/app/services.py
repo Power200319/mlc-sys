@@ -277,6 +277,48 @@ def ensure_scoring_template_is_usable(path: Path, grade: int = 6) -> None:
             raise ProcessingError("The scoring template VBA project could not be read.")
 
 
+def sync_scoring_template_formulas(template_path: Path, workbook_path: Path, grade: int) -> int:
+    """Refresh formula cells from the configured template while keeping uploaded values."""
+    config = load_grade_config(grade)
+    scoring_sheets = set(config.period_sheets.values()) | set(config.comment_sheets.values())
+    template = load_workbook(template_path, read_only=True, data_only=False, keep_vba=True)
+    workbook = load_workbook(workbook_path, data_only=False, keep_vba=True, keep_links=True)
+    updated = 0
+    try:
+        for sheet_name in scoring_sheets:
+            if sheet_name not in template.sheetnames:
+                continue
+            if sheet_name not in workbook.sheetnames:
+                continue
+            template_sheet = template[sheet_name]
+            target_sheet = workbook[sheet_name]
+            max_row = template_sheet.max_row
+            max_column = max(template_sheet.max_column, target_sheet.max_column)
+            for row_number, template_row in enumerate(
+                template_sheet.iter_rows(min_row=1, max_row=max_row, max_col=max_column),
+                start=1,
+            ):
+                for column, template_cell in enumerate(template_row, start=1):
+                    target_cell = target_sheet.cell(row_number, column)
+                    template_is_formula = template_cell.data_type == "f"
+                    target_is_formula = target_cell.data_type == "f"
+                    if not template_is_formula and not target_is_formula:
+                        continue
+                    desired_value = template_cell.value if template_is_formula else None
+                    if target_cell.value != desired_value:
+                        target_cell.value = desired_value
+                        updated += 1
+        workbook.calculation.calcMode = "auto"
+        workbook.calculation.fullCalcOnLoad = True
+        workbook.calculation.forceFullCalc = True
+        workbook.calculation.calcOnSave = True
+        workbook.save(workbook_path)
+        return updated
+    finally:
+        template.close()
+        workbook.close()
+
+
 def roster_matches(reference: list[Student], candidate: list[Student]) -> bool:
     if len(reference) != len(candidate):
         return False
@@ -2472,6 +2514,9 @@ def process_gradebooks(
                 destination.write(chunk)
         try:
             ensure_scoring_template_is_usable(source_template, grade)
+            formulas_refreshed = sync_scoring_template_formulas(templates["scoring"], source_template, grade)
+            ensure_scoring_template_is_usable(source_template, grade)
+            print(f"[scoring-template] refreshed_formula_cells={formulas_refreshed} grade={grade}", flush=True)
         except Exception:
             source_template.unlink(missing_ok=True)
             raise
