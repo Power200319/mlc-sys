@@ -1677,16 +1677,31 @@ def build_subject_uploads(path: Path, filename: str, grade: int = 6) -> list[Sub
         sheet_names = set(workbook.sheetnames)
         mapping = mapping_by_source.get("".join(c for c in subject_name.casefold() if c.isalnum()))
         if mapping is not None:
-            if "Scoring System" not in workbook.sheetnames:
-                raise ProcessingError("An uploaded file does not contain a Scoring System sheet.")
-            scoring_sheet = workbook["Scoring System"]
-            try:
-                students = _read_subject_students_sheet(scoring_sheet)
-                sheet_teacher = ""
-            except ProcessingError:
-                # Some standalone subject books place Total and Letter Grade
-                # in different columns from the standard AM9 layout.
-                students, sheet_teacher = _read_multi_subject_sheet(scoring_sheet, "Scoring System")
+            subject_labels = {
+                "".join(c for c in label.casefold() if c.isalnum())
+                for label in (mapping.label, mapping.source_subject, *mapping.source_aliases)
+            }
+            subject_sheet_name = next((
+                name for name in workbook.sheetnames
+                if "".join(c for c in name.casefold() if c.isalnum()) in subject_labels
+            ), None)
+            if subject_sheet_name:
+                # Numbers-exported books contain an empty "Scoring System"
+                # duplicate plus the populated subject worksheet. Read the
+                # worksheet named for the selected subject when available.
+                scoring_sheet = workbook[subject_sheet_name]
+                students, sheet_teacher = _read_multi_subject_sheet(scoring_sheet, subject_sheet_name)
+            else:
+                if "Scoring System" not in workbook.sheetnames:
+                    raise ProcessingError("An uploaded file does not contain a subject scoring sheet.")
+                scoring_sheet = workbook["Scoring System"]
+                try:
+                    students = _read_subject_students_sheet(scoring_sheet)
+                    sheet_teacher = ""
+                except ProcessingError:
+                    # Some standalone subject books place Total and Letter Grade
+                    # in different columns from the standard AM9 layout.
+                    students, sheet_teacher = _read_multi_subject_sheet(scoring_sheet, "Scoring System")
             return [SubjectUpload(
                 filename, subject_name or mapping.source_subject, setting_teacher or sheet_teacher, mapping, period,
                 students,
