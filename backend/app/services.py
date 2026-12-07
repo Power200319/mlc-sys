@@ -1376,7 +1376,7 @@ def generate_teacher_comment_pdfs(
                     choices = [rect for rect in rectangles if rect.y0 > after_y and rect.y0 < after_y + 220]
                     return min(choices, key=lambda rect: rect.y0) if choices else None
 
-                def draw_comment(value: str, box, size: float = 8.5) -> None:
+                def draw_comment(value: str, box, size: float = 10.5) -> None:
                     if not value:
                         return
                     bounds = fitz.Rect(box)
@@ -1407,21 +1407,21 @@ def generate_teacher_comment_pdfs(
                 # The left table column contains the printed bilingual labels;
                 # comments belong in the empty wide cell to their right.
                 values = (
-                    (ach_value, fitz.Rect(164, ach_label.y1 + 1, 570, attitude_label.y0 - 3)),
-                    (attitude_value, fitz.Rect(164, attitude_label.y1 + 1, 570, improve_label.y0 - 3)),
+                    (ach_value, fitz.Rect(178, ach_label.y0 - 1, 570, attitude_label.y0 - 8)),
+                    (attitude_value, fitz.Rect(178, attitude_label.y0 - 1, 570, improve_label.y0 - 8)),
                 )
                 following_subject_y = min(
                     (y for page_no, y in subject_positions.values() if page_no == page_index and y > heading_y),
                     default=min(page.rect.height - 30, heading_y + 230),
                 )
-                improve_box = fitz.Rect(164, improve_label.y1 + 1, 570, max(improve_label.y1 + 12, following_subject_y - 8))
+                improve_box = fitz.Rect(178, improve_label.y0 - 1, 570, max(improve_label.y0 + 15, following_subject_y - 10))
                 for value, box in (*values, (improve_value, improve_box)):
                     draw_comment(value, box)
                 if teacher_value and teacher_label:
                     draw_comment(
                         teacher_value,
                         fitz.Rect(teacher_label.x1 + 3, teacher_label.y0 - 2, 565, teacher_label.y1 + 5),
-                        size=9,
+                        size=10.5,
                     )
 
             student_name = safe_filename(student.english_name)
