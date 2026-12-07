@@ -29,6 +29,6 @@
 
 .progress-text {
   font-size: 0.8rem;
-  color: var(--color-text-muted);
-  font-weight: 500;
+  color: var(--color-primary);
+  font-weight: 600;
 }

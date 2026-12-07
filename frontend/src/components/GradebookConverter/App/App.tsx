@@ -30,12 +30,28 @@ const App = () => {
   const [scoringWorkbook, setScoringWorkbook] = useState<File | null>(null)
   const [generatingReports, setGeneratingReports] = useState(false)
   const [taskMessage, setTaskMessage] = useState('')
+  const [taskElapsed, setTaskElapsed] = useState('')
 
   const { files, addFiles, removeFile, clearAllFiles } = useFileSelection()
   const { processing, progress, error, result, startProcessing, updateProgress, finishProcessing, setError, reset } =
     useProcessing()
 
   const selectedPackage = printPackages.find((p) => p.value === printStage) || printPackages[0]
+
+  useEffect(() => {
+    if (!generatingReports) {
+      setTaskElapsed('')
+      return
+    }
+    const startedAt = Date.now()
+    const updateElapsed = () => {
+      const seconds = Math.floor((Date.now() - startedAt) / 1000)
+      setTaskElapsed(seconds < 60 ? `${seconds} វិនាទី` : `${Math.floor(seconds / 60)} នាទី ${seconds % 60} វិនាទី`)
+    }
+    updateElapsed()
+    const timer = window.setInterval(updateElapsed, 1000)
+    return () => window.clearInterval(timer)
+  }, [generatingReports])
 
   const waitForTask = async (apiBase: string, taskId: string, branch: string, onStatus: (message: string) => void) => {
     while (true) {
@@ -45,8 +61,8 @@ const App = () => {
       if (state.status === 'complete') return state.result
       if (state.status === 'failed') throw new Error(state.error || 'The queued task failed.')
       onStatus(state.status === 'queued'
-        ? `Branch ${branch} is waiting in queue${state.queue_position ? ` · position ${state.queue_position}` : ''}…`
-        : `Generating report cards for branch ${branch}…`)
+        ? `QUEUED:${state.queue_position ? ` លេខរៀងទី ${state.queue_position}` : ''}`
+        : `RUNNING:${branch}`)
       await new Promise((resolve) => window.setTimeout(resolve, 2000))
     }
   }
@@ -141,18 +157,23 @@ const App = () => {
 
     let processingNotice: number | undefined
     try {
-      updateProgress('Uploading & validating…', 30)
+      updateProgress('កំពុងផ្ទុកឯកសារ និងពិនិត្យទិន្នន័យ…', 30)
       const apiBase = import.meta.env.VITE_API_BASE_URL || ''
       processingNotice = window.setTimeout(() => {
-        updateProgress('Writing scoring workbook…', 70)
+        updateProgress('កំពុងរៀបចំឯកសារពិន្ទុ…', 70)
       }, 1200)
       const response = await fetch(`${apiBase}/api/process/`, { method: 'POST', body: data })
       window.clearTimeout(processingNotice)
       const payload = await response.json()
       if (!response.ok) throw new Error(payload.error || 'Import failed. Please try again.')
-      updateProgress('Added to the processing queue…', 50)
-      const resultPayload = await waitForTask(apiBase, payload.task_id, 'scoring workbook', (message) => updateProgress(message, 65))
-      updateProgress('Finalizing…', 90)
+      updateProgress('បានដាក់ចូលជួរដំណើរការ…', 50)
+      const resultPayload = await waitForTask(apiBase, payload.task_id, 'Scoring', (message) => updateProgress(
+        message.startsWith('QUEUED:')
+          ? `កំពុងរង់ចាំដំណើរការ Scoring${message.slice(7)}…`
+          : 'កំពុងដំណើរការ Scoring…',
+        65,
+      ))
+      updateProgress('កំពុងបញ្ចប់…', 90)
       finishProcessing(true, resultPayload as Result)
     } catch (requestError) {
       finishProcessing(false, requestError instanceof Error ? requestError : new Error('An unexpected error occurred.'))
@@ -171,7 +192,7 @@ const App = () => {
       return
     }
     setGeneratingReports(true)
-    setTaskMessage('Uploading to the report queue…')
+    setTaskMessage('កំពុងផ្ទុកឯកសារចូលជួរបង្កើតកាត…')
     setError('')
     const data = new FormData()
     data.append('grade', String(grade))
@@ -185,8 +206,11 @@ const App = () => {
       const response = await fetch(`${apiBase}/api/generate-reports/`, { method: 'POST', body: data })
       const payload = await response.json()
       if (!response.ok) throw new Error(payload.error || 'Student card generation failed.')
-      setTaskMessage('Queued…')
-      const resultPayload = await waitForTask(apiBase, payload.task_id, directBranch, setTaskMessage)
+      const resultPayload = await waitForTask(apiBase, payload.task_id, directBranch, (message) => setTaskMessage(
+        message.startsWith('QUEUED:')
+          ? `សាខា ${directBranch} កំពុងរង់ចាំបង្កើតកាត${message.slice(7)}…`
+          : `កំពុងបង្កើត Report Card សម្រាប់សាខា ${directBranch}…`,
+      ))
       const directResult: Result = {
         job_id: resultPayload.job_id,
         print_stage: directPeriod === 'Q3' ? 'P3' : 'P1',
@@ -216,7 +240,7 @@ const App = () => {
   const generateReportsFromReview = async (branch: string, reviewedWorkbook: File, attendanceFile?: File | null) => {
     if (!result) return
     setGeneratingReports(true)
-    setTaskMessage('Uploading to the report queue…')
+    setTaskMessage('កំពុងផ្ទុកឯកសារចូលជួរបង្កើតកាត…')
     setError('')
     const data = new FormData()
     data.append('job_id', result.job_id)
@@ -229,8 +253,11 @@ const App = () => {
       const response = await fetch(`${apiBase}/api/generate-reports/`, { method: 'POST', body: data })
       const payload = await response.json()
       if (!response.ok) throw new Error(payload.error || 'Student card generation failed.')
-      setTaskMessage('Queued…')
-      const resultPayload = await waitForTask(apiBase, payload.task_id, branch, setTaskMessage)
+      const resultPayload = await waitForTask(apiBase, payload.task_id, branch, (message) => setTaskMessage(
+        message.startsWith('QUEUED:')
+          ? `សាខា ${branch} កំពុងរង់ចាំបង្កើតកាត${message.slice(7)}…`
+          : `កំពុងបង្កើត Report Card សម្រាប់សាខា ${branch}…`,
+      ))
       finishProcessing(true, {
         ...result,
         warnings: [...result.warnings, ...(resultPayload.warnings || [])],
@@ -330,7 +357,11 @@ const App = () => {
             </section>}
 
             {error && <Alert type="error" message={error} />}
-            {taskMessage && <p className="task-queue-status" role="status" aria-live="polite">{taskMessage}</p>}
+            {taskMessage && <div className="task-queue-status" role="status" aria-live="polite">
+              <span>{taskMessage}</span>
+              <span className="task-elapsed">បានចំណាយពេល៖ {taskElapsed} · កំពុងវាស់ពេលដំណើរការ</span>
+              <div className="task-indeterminate-bar"><span /></div>
+            </div>}
 
             {inputMode === 'e-grade' && <ActionBar
               onProcess={processGradebooks}

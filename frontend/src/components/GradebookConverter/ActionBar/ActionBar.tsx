@@ -26,7 +26,7 @@ export const ActionBar = ({
         disabled={disabled || processing}
         isLoading={processing}
       >
-        {processing ? 'Processing…' : `Create ${label} Output`}
+        {processing ? 'កំពុងដំណើរការ…' : `បង្កើត ${label}`}
       </Button>
 
       {processing && progress && (
