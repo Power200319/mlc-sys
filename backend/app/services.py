@@ -1421,9 +1421,10 @@ def generate_teacher_comment_pdfs(
                 ("Student Name", student.english_name, (158, 114, 440, 133)),
                 ("Grade", student.card_fields.get("GRADE_LABEL", str(grade)), (532, 114, 575, 133)),
             )
-            for _, value, box in header_values:
+            for label, value, box in header_values:
                 first_page.insert_textbox(
-                    fitz.Rect(*box), str(value), fontname="Times-Roman", fontsize=10,
+                    fitz.Rect(*box), str(value), fontname="Times-Roman",
+                    fontsize=11 if label == "Student Name" else 10,
                     color=(0, 0, 0), overlay=True,
                 )
 
@@ -1469,8 +1470,8 @@ def generate_teacher_comment_pdfs(
                 if teacher_value and teacher_label:
                     draw_comment(
                         teacher_value,
-                        fitz.Rect(teacher_label.x1 + 9, teacher_label.y0 + 1, 565, teacher_label.y1 + 8),
-                        size=10,
+                        fitz.Rect(teacher_label.x1 + 9, teacher_label.y0 + 1.85, 565, teacher_label.y1 + 10),
+                        size=11,
                     )
 
             student_name = safe_filename(student.english_name)
