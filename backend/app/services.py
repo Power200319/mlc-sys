@@ -1420,7 +1420,7 @@ def generate_teacher_comment_pdfs(
                 if teacher_value and teacher_label:
                     draw_comment(
                         teacher_value,
-                        fitz.Rect(teacher_label.x1 + 3, teacher_label.y0 - 2, 565, teacher_label.y1 + 5),
+                        fitz.Rect(teacher_label.x1 + 9, teacher_label.y0 + 1, 565, teacher_label.y1 + 8),
                         size=10.5,
                     )
 
@@ -1683,13 +1683,14 @@ def generate_pdf_report_cards(
                 for x0, x1, field in zip((start_x, boundaries[0], boundaries[1]), boundaries, fields):
                     draw_value(
                         page, values.get(field), data_box(bounds, x0, x1, font_size=9.8),
-                        align="center", bold=True, size=9.8, color=(1, 1, 1),
+                        align="center", bold=True, size=9.8, color=(1, 1, 1), y_shift=3,
                     )
 
             for top, field in zip(summary_tops, summary_fields):
                 draw_value(
                     page, values.get(field), (summary_x[0], top, summary_x[1], top + 12),
-                    align="center", bold=True, size=10, y_shift=3 if field == "GPA" else 0,
+                    align="center", bold=True, size=10,
+                    y_shift=3 if field in {"OVERALL_AVERAGE", "OVERALL_GRADE", "GPA"} else 0,
                 )
             for bounds, field in zip(attendance_bounds, attendance_fields):
                 draw_value(page, values.get(field), data_box(bounds, attendance_x[0], attendance_x[1], font_size=9), align="center", size=9)
@@ -1760,7 +1761,7 @@ def generate_pdf_report_cards(
             ):
                 draw_value(
                     page, values.get(field_name), row_box(baseline, height, x0, x1),
-                    align="center", bold=True, color=(1, 1, 1),
+                    align="center", bold=True, color=(1, 1, 1), y_shift=3,
                 )
 
         summary_rows = (
@@ -1771,7 +1772,8 @@ def generate_pdf_report_cards(
         for baseline, height, field_name in summary_rows:
             draw_value(
                 page, values.get(field_name), row_box(baseline, height, 208, 299),
-                align="center", bold=True, size=10, y_shift=3 if field_name == "GPA" else 0,
+                align="center", bold=True, size=10,
+                y_shift=3 if field_name in {"OVERALL_AVERAGE", "OVERALL_GRADE", "GPA"} else 0,
             )
 
         attendance_rows = (
