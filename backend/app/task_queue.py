@@ -88,7 +88,11 @@ def enqueue(operation: str, params: dict[str, Any], files: dict[str, Any]) -> st
             "created_at": time.time(),
         }
         _write_json(_state_path(task_id), {
-            "task_id": task_id, "status": "queued", "created_at": task["created_at"]
+            "task_id": task_id,
+            "status": "queued",
+            "created_at": task["created_at"],
+            "operation": operation,
+            "branch": params.get("branch", ""),
         })
         _write_json(root / "pending" / f"{task['created_at']:.6f}-{task_id}.json", task)
     except Exception:
@@ -107,11 +111,21 @@ def task_status(task_id: str) -> dict[str, Any] | None:
     except (OSError, ValueError):
         return None
     if state.get("status") == "queued":
-        queue_files = sorted(_root().joinpath("pending").glob("*.json"))
-        state["queue_position"] = next(
+        root = _root()
+        queue_files = sorted((root / "pending").glob("*.json"))
+        active_files = sorted((root / "active").glob("*.json"))
+        own_position = next(
             (index for index, item in enumerate(queue_files, 1) if item.name.endswith(f"-{task_id}.json")),
             1,
         )
+        state["queue_position"] = own_position + len(active_files)
+        if active_files:
+            try:
+                active = json.loads(active_files[0].read_text(encoding="utf-8"))
+                state["active_branch"] = active.get("params", {}).get("branch", "")
+                state["active_operation"] = active.get("operation", "")
+            except (OSError, ValueError):
+                pass
     return state
 
 

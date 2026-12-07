@@ -61,8 +61,8 @@ const App = () => {
       if (state.status === 'complete') return state.result
       if (state.status === 'failed') throw new Error(state.error || 'The queued task failed.')
       onStatus(state.status === 'queued'
-        ? `QUEUED:${state.queue_position ? ` លេខរៀងទី ${state.queue_position}` : ''}`
-        : `RUNNING:${branch}`)
+        ? `QUEUED:${state.queue_position ? ` លេខរៀងទី ${state.queue_position}` : ''}${state.active_branch ? ` · កំពុងបង្កើតសាខា ${state.active_branch} មុន` : ''}`
+        : `RUNNING:${state.branch || branch}`)
       await new Promise((resolve) => window.setTimeout(resolve, 2000))
     }
   }
@@ -209,7 +209,7 @@ const App = () => {
       const resultPayload = await waitForTask(apiBase, payload.task_id, directBranch, (message) => setTaskMessage(
         message.startsWith('QUEUED:')
           ? `សាខា ${directBranch} កំពុងរង់ចាំបង្កើតកាត${message.slice(7)}…`
-          : `កំពុងបង្កើត Report Card សម្រាប់សាខា ${directBranch}…`,
+          : `កំពុងបង្កើត Report Card សម្រាប់សាខា ${message.slice(8) || directBranch}…`,
       ))
       const directResult: Result = {
         job_id: resultPayload.job_id,
@@ -256,7 +256,7 @@ const App = () => {
       const resultPayload = await waitForTask(apiBase, payload.task_id, branch, (message) => setTaskMessage(
         message.startsWith('QUEUED:')
           ? `សាខា ${branch} កំពុងរង់ចាំបង្កើតកាត${message.slice(7)}…`
-          : `កំពុងបង្កើត Report Card សម្រាប់សាខា ${branch}…`,
+          : `កំពុងបង្កើត Report Card សម្រាប់សាខា ${message.slice(8) || branch}…`,
       ))
       finishProcessing(true, {
         ...result,
