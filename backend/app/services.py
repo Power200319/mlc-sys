@@ -1428,18 +1428,18 @@ def generate_teacher_comment_pdfs(
                     continue
                 ach_label, attitude_label, improve_label, teacher_label, comment_left, following_subject_y = layout
 
-                def draw_comment(value: str, box, size: float = 10.5) -> None:
+                def draw_comment(value: str, box, size: float = 13.0) -> None:
                     if not value:
                         return
                     bounds = fitz.Rect(box)
                     if any("\u1780" <= character <= "\u17ff" for character in value):
                         css = (
                             font_css
-                            + f"html,body,div{{margin:0;padding:0;font-family:KhmerCard;font-size:{size}pt;line-height:1.0;color:#000;}}"
+                            + f"html,body,div{{margin:0;padding:2pt 5pt 1pt 5pt;box-sizing:border-box;font-family:KhmerCard;font-size:{size}pt;line-height:1.0;color:#000;}}"
                         )
                         page.insert_htmlbox(
                             bounds, f"<div>{escape(value)}</div>", css=css,
-                            archive=font_archive, scale_low=0.75, overlay=True,
+                            archive=font_archive, scale_low=0.9, overlay=True,
                         )
                     else:
                         page.insert_textbox(
