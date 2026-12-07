@@ -1354,9 +1354,9 @@ def generate_teacher_comment_pdfs(
             document = fitz.open(template_path)
             first_page = document[0]
             header_values = (
-                ("Ref. No", student.number or student_index + 1, (118, 97, 190, 114)),
-                ("Student Name", student.english_name, (158, 116, 440, 135)),
-                ("Grade", str(grade), (532, 116, 575, 135)),
+                ("Ref. No", student.number or student_index + 1, (118, 95, 190, 112)),
+                ("Student Name", student.english_name, (158, 114, 440, 133)),
+                ("Grade", str(grade), (532, 114, 575, 133)),
             )
             for _, value, box in header_values:
                 first_page.insert_textbox(
@@ -1410,7 +1410,7 @@ def generate_teacher_comment_pdfs(
                 )
                 following_subject_y = min(
                     (y for page_no, y in subject_positions.values() if page_no == page_index and y > heading_y),
-                    default=min(page.rect.height - 10, heading_y + 190),
+                    default=min(page.rect.height - 30, heading_y + 230),
                 )
                 improve_box = fitz.Rect(34, improve_label.y1 + 1, 282, max(improve_label.y1 + 12, following_subject_y - 8))
                 for value, box in (*values, (improve_value, improve_box)):
@@ -1469,10 +1469,12 @@ def generate_pdf_report_cards(
         (414.89, 11.07), (397.39, 11.07),
     ]
 
-    def draw_value(page, value, rect, *, align="left", khmer=False, bold=False, size=10.5):
+    def draw_value(page, value, rect, *, align="left", khmer=False, bold=False, size=10.5, color=(0, 0, 0), y_shift=0.0):
         if value in (None, ""):
             return
         bounds = fitz.Rect(*rect)
+        bounds.y0 += y_shift
+        bounds.y1 += y_shift
         if grade <= 3:
             # The newly supplied G1-G3 PDF moves the printed card contents
             # upward by about six points compared with the previous artwork.
@@ -1485,7 +1487,7 @@ def generate_pdf_report_cards(
             css = (
                 font_css
                 + f"html,body,div{{margin:0;padding:0;font-family:KhmerCard;font-size:{size}pt;"
-                + f"line-height:1.0;text-align:{align};color:#000;}}"
+                + f"line-height:1.0;text-align:{align};color:rgb({int(color[0]*255)},{int(color[1]*255)},{int(color[2]*255)});}}"
             )
             page.insert_htmlbox(
                 bounds, f"<div>{safe_value}</div>", css=css, archive=font_archive,
@@ -1513,13 +1515,13 @@ def generate_pdf_report_cards(
         }.get(align, fitz.TEXT_ALIGN_LEFT)
         spare_height = page.insert_textbox(
             bounds, text, fontname=font_name, fontsize=size,
-            align=text_align, color=(0, 0, 0), overlay=True,
+            align=text_align, color=color, overlay=True,
         )
         if spare_height < 0:
             bounds.y1 = bounds.y0 + max(bounds.height, size * 4)
             spare_height = page.insert_textbox(
                 bounds, text, fontname=font_name, fontsize=size * 0.9,
-                align=text_align, color=(0, 0, 0), overlay=True,
+                align=text_align, color=color, overlay=True,
             )
         if spare_height < 0:
             raise ProcessingError(f"Could not place {text!r} on the PDF report card.")
@@ -1633,7 +1635,11 @@ def generate_pdf_report_cards(
                     "id": values.get("STUDENT_ID"), "grade": str(grade),
                     "group": values.get("GROUP"), "sex": values.get("SEX"),
                 }[field]
-                draw_value(page, val, rect, khmer=field == "khmer_name", bold=field in {"year", "name", "id"}, size=10.5)
+                draw_value(
+                    page, val, rect, khmer=field == "khmer_name",
+                    bold=field in {"year", "name", "id"}, size=10.5,
+                    y_shift=2.5 if field == "name" else 0,
+                )
 
             for key, bounds in zip(left_keys, left_bounds):
                 row_height = bounds[1] - bounds[0]
@@ -1648,10 +1654,16 @@ def generate_pdf_report_cards(
                 (right_average[0], right_average[1], right_average[2], ("AVERAGE_ENGLISH", "AVERAGE_GRADE_ENGLISH", "CREDITS_ENGLISH")),
             ):
                 for x0, x1, field in zip((start_x, boundaries[0], boundaries[1]), boundaries, fields):
-                    draw_value(page, values.get(field), data_box(bounds, x0, x1, font_size=9.8), align="center", bold=True, size=9.8)
+                    draw_value(
+                        page, values.get(field), data_box(bounds, x0, x1, font_size=9.8),
+                        align="center", bold=True, size=9.8, color=(1, 1, 1),
+                    )
 
             for top, field in zip(summary_tops, summary_fields):
-                draw_value(page, values.get(field), (summary_x[0], top, summary_x[1], top + 12), align="center", bold=True, size=10)
+                draw_value(
+                    page, values.get(field), (summary_x[0], top, summary_x[1], top + 12),
+                    align="center", bold=True, size=10, y_shift=3 if field == "GPA" else 0,
+                )
             for bounds, field in zip(attendance_bounds, attendance_fields):
                 draw_value(page, values.get(field), data_box(bounds, attendance_x[0], attendance_x[1], font_size=9), align="center", size=9)
 
@@ -1687,7 +1699,7 @@ def generate_pdf_report_cards(
         draw_value(page, values.get("KHMER_NAME"), (88, 213, 230, 230), align="left", khmer=True)
         draw_value(page, values.get("STUDENT_ID"), (88, 227, 178, 244), align="left", size=11)
         draw_value(page, academic_year, (389, 199, 495, 216), align="left", bold=True)
-        draw_value(page, values.get("STUDENT_NAME"), (389, 212, 495, 229), align="left", bold=True)
+        draw_value(page, values.get("STUDENT_NAME"), (389, 212, 495, 229), align="left", bold=True, y_shift=2.5)
         draw_value(page, values.get("STUDENT_ID"), (389, 225, 495, 242), align="left", bold=True)
         draw_value(page, str(grade), (545, 199, 592, 216), align="left")
         draw_value(page, values.get("GROUP"), (545, 212, 592, 229), align="left")
@@ -1715,7 +1727,10 @@ def generate_pdf_report_cards(
             for (x0, x1), field_name in zip(
                 ((start_x, start_x + 43), (start_x + 43, start_x + 85), (start_x + 85, start_x + 128)), fields
             ):
-                draw_value(page, values.get(field_name), row_box(baseline, height, x0, x1), align="center", bold=True)
+                draw_value(
+                    page, values.get(field_name), row_box(baseline, height, x0, x1),
+                    align="center", bold=True, color=(1, 1, 1),
+                )
 
         summary_rows = (
             (304.31, 9.96, "OVERALL_AVERAGE"), (286.72, 8.86, "OVERALL_GRADE"),
@@ -1723,7 +1738,10 @@ def generate_pdf_report_cards(
             (234.69, 9.96, "RANK"), (216.79, 9.96, "CLASS_SIZE"),
         )
         for baseline, height, field_name in summary_rows:
-            draw_value(page, values.get(field_name), row_box(baseline, height, 208, 299), align="center", bold=True, size=10)
+            draw_value(
+                page, values.get(field_name), row_box(baseline, height, 208, 299),
+                align="center", bold=True, size=10, y_shift=3 if field_name == "GPA" else 0,
+            )
 
         attendance_rows = (
             (172.09, 9.96, "ATTENDANCE_TOTAL_SCHOOL_DAYS"),
@@ -2229,6 +2247,12 @@ def build_report_uploads_from_scoring_workbook(
                 field: column_index_from_string(column)
                 for field, column in identity.items()
             }
+            comment_header = next(
+                comment_sheet.iter_rows(min_row=8, max_row=8, values_only=True), ()
+            )
+
+            def normalise_comment_subject(value: Any) -> str:
+                return "".join(character for character in str(value or "").casefold() if character.isalnum())
 
             def comment_cell(row_values, column_number: int | None) -> str:
                 if column_number is None or column_number < 1 or column_number > len(row_values):
@@ -2246,14 +2270,65 @@ def build_report_uploads_from_scoring_workbook(
                     if normalized_name:
                         student_names.setdefault(normalized_name, []).append(index)
 
-            comment_columns = {
-                subject.key: tuple(column_index_from_string(column) for column in subject.comment_columns)
-                for subject in config.subjects if subject.comment_columns
+            comment_columns: dict[str, tuple[int, int, int]] = {}
+            teacher_columns: dict[str, int] = {}
+            extra_comment_aliases = {
+                "khmer_dictation": {"khmerdictation"},
+                "khmer_essays": {"khmeressays", "khmereassay"},
+                "khmer_reading": {"khmerreading"},
+                "khmer_calligraphy": {"khmercalligraphy"},
+                "khmer_math": {"khmath"},
+                "khmer_social_studies": {"khsocialstudies"},
+                "khmer_science": {"khscience"},
+                "khmer_physics": {"khphysics"},
+                "khmer_chemistry": {"khchemistry"},
+                "khmer_biology": {"khbiology"},
+                "khmer_values_education": {"khvaluesedu"},
+                "khmer_earth_science": {"khearthscience"},
+                "khmer_geography": {"khgeography"},
+                "khmer_history": {"khhistory"},
+                "techbot_coding": {"techbotcoding"},
+                "project_based": {"projectbased"},
             }
-            teacher_columns = {
-                subject.key: column_index_from_string(subject.teacher_name_column)
-                for subject in config.subjects if subject.teacher_name_column
-            }
+            for subject in config.subjects:
+                configured = (
+                    column_index_from_string(subject.comment_columns[0])
+                    if subject.comment_columns else None
+                )
+                aliases = {
+                    normalise_comment_subject(name)
+                    for name in (subject.label, subject.source_subject, *subject.source_aliases)
+                    if normalise_comment_subject(name)
+                }
+                aliases.update(extra_comment_aliases.get(subject.key, set()))
+                candidates: list[tuple[int, int]] = []
+                for column, raw_header in enumerate(comment_header, start=1):
+                    header_value = normalise_comment_subject(raw_header)
+                    if not header_value:
+                        continue
+                    matching_aliases = [
+                        alias for alias in aliases
+                        if alias == header_value or (len(alias) >= 6 and alias in header_value)
+                    ]
+                    if not matching_aliases:
+                        continue
+                    exact = int(header_value in matching_aliases)
+                    candidates.append((exact, column))
+                start_column = None
+                if candidates:
+                    best_score = max(score for score, _ in candidates)
+                    best_columns = [column for score, column in candidates if score == best_score]
+                    if configured in best_columns:
+                        start_column = configured
+                    elif len(best_columns) == 1:
+                        start_column = best_columns[0]
+                # Older scoring templates may have a stale Comment Q label;
+                # retain the approved configured position as a compatibility fallback.
+                if start_column is None:
+                    start_column = configured
+                if start_column:
+                    comment_columns[subject.key] = (start_column, start_column + 1, start_column + 2)
+                    teacher_columns[subject.key] = start_column + 3
             fallback_row_by_student = {
                 index: 9 + (student.source_row - first_student_row)
                 for index, student in enumerate(students)
