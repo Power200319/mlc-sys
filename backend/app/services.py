@@ -76,6 +76,7 @@ class Student:
     comments: tuple[str | None, str | None, str | None]
     attendance: tuple[str, ...] = ()
     card_fields: dict[str, str] = field(default_factory=dict)
+    teacher_comments: dict[str, tuple[str, str, str, str]] = field(default_factory=dict)
 
 
 @dataclass
@@ -1271,6 +1272,164 @@ def pdf_report_font_archive():
     return fitz.Archive(str(font_root)), css, khmer_path, latin_path, bold_path
 
 
+def generate_teacher_comment_pdfs(
+    template_path: Path,
+    output_dir: Path,
+    students: list[Student],
+    grade: int,
+) -> None:
+    """Fill the supplied PL comment form without changing its original artwork."""
+    import fitz
+
+    if not template_path.is_file():
+        raise ProcessingError("The PL Teacher Comment PDF template is missing.")
+    config = load_grade_config(grade)
+    template = fitz.open(template_path)
+    try:
+        subject_positions: dict[str, tuple[int, float]] = {}
+        # The source PDF places each subject heading above its three comment
+        # fields. Match the English heading text so page layout stays intact.
+        explicit_names = {
+            "english_math": ("mathematics",),
+            "english_science": ("science",),
+            "khmer_math": ("khmathematics", "khmath"),
+            "khmer_public_speaking": ("khpublicspeaking", "publicspeaking"),
+            "khmer_social_studies": ("khsocialstudies", "socialstudies"),
+            "khmer_science": ("khscience",),
+            "khmer_physics": ("khphysics",),
+            "khmer_chemistry": ("khchemistry",),
+            "khmer_biology": ("khbiology",),
+            "khmer_values_education": ("valueedu", "valueseducation"),
+            "khmer_earth_science": ("khearthscience", "earthscience"),
+            "khmer_geography": ("khgeography", "geography"),
+            "khmer_history": ("khhistory", "history"),
+            "khmer_dictation": ("khmerdictation",),
+            "khmer_essays": ("khmeressays",),
+            "khmer_reading": ("khmerreading",),
+            "khmer_calligraphy": ("khmercalligraphy",),
+            "sport": ("sports",),
+            "health_education": ("healtheducation",),
+            "robothink": ("robotics",),
+            "arts": ("arts",),
+            "techbot_coding": ("techbotcoding",),
+            "project_based": ("projectbase", "projectbased"),
+            "english_grammar": ("grammar",),
+        }
+
+        def normalise(value: str) -> str:
+            return "".join(character for character in value.casefold() if character.isalnum())
+
+        for page_index, page in enumerate(template):
+            for block in page.get_text("dict")["blocks"]:
+                if "lines" not in block:
+                    continue
+                for line in block["lines"]:
+                    spans = line.get("spans", [])
+                    text = "".join(span.get("text", "") for span in spans)
+                    normalized = normalise(text)
+                    if not normalized:
+                        continue
+                    y = min((span["bbox"][1] for span in spans), default=0)
+                    for subject in config.subjects:
+                        if subject.key in subject_positions:
+                            continue
+                        aliases = explicit_names.get(subject.key, ())
+                        if not aliases:
+                            aliases = tuple(
+                                normalise(name)
+                                for name in (subject.label, subject.source_subject, *subject.source_aliases)
+                                if len(normalise(name)) >= 5
+                            )
+                        if any(alias and alias in normalized for alias in aliases):
+                            subject_positions[subject.key] = (page_index, y)
+
+        missing = [subject.label for subject in config.subjects if subject.key not in subject_positions]
+        if missing:
+            raise ProcessingError(
+                "Teacher Comment PDF is missing subject sections for: " + ", ".join(missing)
+            )
+
+        font_archive, font_css, _, _, _ = pdf_report_font_archive()
+        for student_index, student in enumerate(students):
+            document = fitz.open(template_path)
+            first_page = document[0]
+            header_values = (
+                ("Ref. No", student.number or student_index + 1, (118, 97, 190, 114)),
+                ("Student Name", student.english_name, (158, 116, 440, 135)),
+                ("Grade", str(grade), (532, 116, 575, 135)),
+            )
+            for _, value, box in header_values:
+                first_page.insert_textbox(
+                    fitz.Rect(*box), str(value), fontname="Times-Roman", fontsize=10,
+                    color=(0, 0, 0), overlay=True,
+                )
+
+            for subject in config.subjects:
+                page_index, heading_y = subject_positions[subject.key]
+                page = document[page_index]
+                achievement = page.search_for("Achievement")
+                attitude = page.search_for("Attitude")
+                improve = page.search_for("Area to improve")
+                teacher = page.search_for("Teacher’s Name") or page.search_for("Teacher's Name")
+                # Each form block is the nearest label group below its own title.
+                def next_label(rectangles, after_y):
+                    choices = [rect for rect in rectangles if rect.y0 > after_y and rect.y0 < after_y + 220]
+                    return min(choices, key=lambda rect: rect.y0) if choices else None
+
+                def draw_comment(value: str, box, size: float = 8.5) -> None:
+                    if not value:
+                        return
+                    bounds = fitz.Rect(box)
+                    if any("\u1780" <= character <= "\u17ff" for character in value):
+                        css = (
+                            font_css
+                            + f"html,body,div{{margin:0;padding:0;font-family:KhmerCard;font-size:{size}pt;line-height:1.0;color:#000;}}"
+                        )
+                        page.insert_htmlbox(
+                            bounds, f"<div>{escape(value)}</div>", css=css,
+                            archive=font_archive, scale_low=0.75, overlay=True,
+                        )
+                    else:
+                        page.insert_textbox(
+                            bounds, value, fontname="Times-Roman", fontsize=size,
+                            lineheight=1.1, color=(0, 0, 0), overlay=True,
+                        )
+
+                ach_label = next_label(achievement, heading_y)
+                attitude_label = next_label(attitude, heading_y)
+                improve_label = next_label(improve, heading_y)
+                teacher_label = next_label(teacher, max(0, heading_y - 80))
+                if not (ach_label and attitude_label and improve_label):
+                    continue
+                ach_value, attitude_value, improve_value, teacher_value = student.teacher_comments.get(
+                    subject.key, ("", "", "", "")
+                )
+                values = (
+                    (ach_value, fitz.Rect(34, ach_label.y1 + 1, 282, attitude_label.y0 - 3)),
+                    (attitude_value, fitz.Rect(34, attitude_label.y1 + 1, 282, improve_label.y0 - 3)),
+                )
+                following_subject_y = min(
+                    (y for page_no, y in subject_positions.values() if page_no == page_index and y > heading_y),
+                    default=min(page.rect.height - 10, heading_y + 190),
+                )
+                improve_box = fitz.Rect(34, improve_label.y1 + 1, 282, max(improve_label.y1 + 12, following_subject_y - 8))
+                for value, box in (*values, (improve_value, improve_box)):
+                    draw_comment(value, box)
+                if teacher_value and teacher_label:
+                    draw_comment(
+                        teacher_value,
+                        fitz.Rect(teacher_label.x1 + 3, teacher_label.y0 - 2, 565, teacher_label.y1 + 5),
+                        size=9,
+                    )
+
+            student_name = safe_filename(student.english_name)
+            document.save(output_dir / f"{student_index + 1:02d}-{student_name}-Teacher Comment.pdf", garbage=3, deflate=True)
+            document.close()
+            release_memory()
+    finally:
+        template.close()
+
+
 def generate_pdf_report_cards(
     template_path: Path,
     job_dir: Path,
@@ -1278,6 +1437,7 @@ def generate_pdf_report_cards(
     academic_year: str,
     period: str,
     grade: int,
+    teacher_comment_template: Path | None = None,
 ) -> tuple[Path, int, str, str | None]:
     """Fill the supplied blank PDF directly, preserving its original page art."""
     import fitz
@@ -1313,6 +1473,11 @@ def generate_pdf_report_cards(
         if value in (None, ""):
             return
         bounds = fitz.Rect(*rect)
+        if grade <= 3:
+            # The newly supplied G1-G3 PDF moves the printed card contents
+            # upward by about six points compared with the previous artwork.
+            bounds.y0 -= 6.0
+            bounds.y1 -= 6.0
         if khmer:
             # Use Story/HarfBuzz for Khmer shaping. This is only needed for the
             # Khmer name; Latin values use insert_textbox and reuse page fonts.
@@ -1495,6 +1660,8 @@ def generate_pdf_report_cards(
             del values
             release_memory()
 
+        if teacher_comment_template:
+            generate_teacher_comment_pdfs(teacher_comment_template, reports_dir, uploads[0].students, grade)
         uploads.clear()
         archive_base = job_dir / Path(reports_filename(grade)).stem
         archive = Path(shutil.make_archive(str(archive_base), "zip", reports_dir))
@@ -1574,6 +1741,8 @@ def generate_pdf_report_cards(
         del values
         release_memory()
 
+    if teacher_comment_template:
+        generate_teacher_comment_pdfs(teacher_comment_template, reports_dir, uploads[0].students, grade)
     uploads.clear()
     archive_base = job_dir / Path(reports_filename(grade)).stem
     archive = Path(shutil.make_archive(str(archive_base), "zip", reports_dir))
@@ -1587,11 +1756,14 @@ def generate_report_cards(
     academic_year: str,
     period: str,
     grade: int = 6,
+    teacher_comment_template: Path | None = None,
 ) -> tuple[Path, int, str, str | None]:
     if not template_path.exists():
         raise ProcessingError("The report-card template file could not be found.")
     if template_path.suffix.lower() == ".pdf":
-        return generate_pdf_report_cards(template_path, job_dir, uploads, academic_year, period, grade)
+        return generate_pdf_report_cards(
+            template_path, job_dir, uploads, academic_year, period, grade, teacher_comment_template
+        )
     if not uploads or not uploads[0].students:
         raise ProcessingError("No students are available for report-card generation.")
     student_count = len(uploads[0].students)
@@ -2042,6 +2214,96 @@ def build_report_uploads_from_scoring_workbook(
         if not students:
             raise ProcessingError(f"The {sheet_name} scoring sheet has no student rows.")
 
+        # Comment Q sheets are part of the reviewed scoring workbook. Read the
+        # exact teacher-entered text from those sheets and match it to students
+        # by ID first, then by name; use row order only when the comment sheet's
+        # identity formulas have no cached values.
+        comment_sheet_name = config.comment_sheets.get(period)
+        if comment_sheet_name and comment_sheet_name in workbook.sheetnames:
+            comment_sheet = workbook[comment_sheet_name]
+            identity = comment_identity_columns(comment_sheet)
+            def cell_text(value: Any) -> str:
+                return "" if value in (None, "") else str(value).strip()
+            comment_rows = list(comment_sheet.iter_rows(min_row=9, values_only=True))
+            identity_columns = {
+                field: column_index_from_string(column)
+                for field, column in identity.items()
+            }
+
+            def comment_cell(row_values, column_number: int | None) -> str:
+                if column_number is None or column_number < 1 or column_number > len(row_values):
+                    return ""
+                return cell_text(row_values[column_number - 1])
+
+            student_ids: dict[str, list[int]] = {}
+            student_names: dict[str, list[int]] = {}
+            for index, student in enumerate(students):
+                normalized_id = normalize_student_id(student.student_id)
+                if normalized_id:
+                    student_ids.setdefault(normalized_id, []).append(index)
+                for name in (student.english_name, student.khmer_name):
+                    normalized_name = normalize_student_identity(name)
+                    if normalized_name:
+                        student_names.setdefault(normalized_name, []).append(index)
+
+            comment_columns = {
+                subject.key: tuple(column_index_from_string(column) for column in subject.comment_columns)
+                for subject in config.subjects if subject.comment_columns
+            }
+            teacher_columns = {
+                subject.key: column_index_from_string(subject.teacher_name_column)
+                for subject in config.subjects if subject.teacher_name_column
+            }
+            fallback_row_by_student = {
+                index: 9 + (student.source_row - first_student_row)
+                for index, student in enumerate(students)
+            }
+            for row_number, row_values in enumerate(comment_rows, start=9):
+                row_id = comment_cell(row_values, identity_columns["student_id"])
+                row_names = [
+                    normalize_student_identity(comment_cell(row_values, identity_columns[field]))
+                    for field in ("english_name", "khmer_name")
+                ]
+                if not normalize_student_id(row_id) and not any(row_names):
+                    continue
+                matched = student_ids.get(normalize_student_id(row_id), []) if row_id else []
+                if len(matched) != 1:
+                    matched = sorted({
+                        index for name in row_names if name
+                        for index in student_names.get(name, [])
+                    })
+                if len(matched) != 1:
+                    continue
+                student_index = matched[0]
+                student = students[student_index]
+                for subject in config.subjects:
+                    columns = comment_columns.get(subject.key)
+                    if not columns:
+                        continue
+                    teacher_column = teacher_columns.get(subject.key)
+                    values = tuple(comment_cell(row_values, column) for column in columns)
+                    teacher = comment_cell(row_values, teacher_column)
+                    if any(values) or teacher:
+                        student.teacher_comments[subject.key] = (*values, teacher)
+
+            # Keep positional fallback for forms whose linked ID/name cells
+            # are blank in cached workbook values, without replacing a match.
+            for student_index, student in enumerate(students):
+                row_number = fallback_row_by_student[student_index]
+                row_offset = row_number - 9
+                if row_offset < 0 or row_offset >= len(comment_rows):
+                    continue
+                row_values = comment_rows[row_offset]
+                for subject in config.subjects:
+                    if subject.key in student.teacher_comments or not subject.comment_columns:
+                        continue
+                    columns = [column_index_from_string(column) for column in subject.comment_columns]
+                    values = tuple(comment_cell(row_values, column) for column in columns)
+                    teacher_column = column_index_from_string(subject.teacher_name_column) if subject.teacher_name_column else None
+                    teacher = comment_cell(row_values, teacher_column)
+                    if any(values) or teacher:
+                        student.teacher_comments[subject.key] = (*values, teacher)
+
         if attendance_workbook is not None:
             workbook.close()
             students, attendance_warnings = merge_attendance_upload(students, attendance_workbook)
@@ -2357,6 +2619,10 @@ def generate_reports_for_job(
     template = Path(settings.BASE_DIR) / template_relative_path
     if not template.exists():
         raise ProcessingError(f"{config.label} has no verified report-card template yet.")
+    comment_relative_path = config.teacher_comment_branches.get(branch)
+    comment_template = Path(settings.BASE_DIR) / comment_relative_path if comment_relative_path else None
+    if comment_template is not None and not comment_template.is_file():
+        raise ProcessingError(f"The {branch} Teacher Comment template file cannot be found.")
     # Use the workbook the teacher downloaded, reviewed, and uploaded back.
     # The JSON file supplies job metadata only.
     del context
@@ -2376,9 +2642,12 @@ def generate_reports_for_job(
             shutil.rmtree(calculated_path.parent.parent, ignore_errors=True)
     release_memory()
     report_card_memory("after-scoring-workbook-read")
-    archive, count, report_format, warning = generate_report_cards(template, job_dir, uploads, academic_year, period, grade)
+    archive, count, report_format, warning = generate_report_cards(
+        template, job_dir, uploads, academic_year, period, grade, comment_template
+    )
     return {
         "report_cards": {"available": True, "filename": archive.name, "count": count, "format": report_format,
+                         "teacher_comments_included": bool(comment_template),
                          "branch": branch,
                          "download": f"/api/download/{job_id}/report_cards/"},
         "warnings": attendance_warnings + ([warning] if warning else []),

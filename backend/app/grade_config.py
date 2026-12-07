@@ -36,6 +36,7 @@ class GradeConfig:
     scoring_template: str
     report_template: str | None
     report_branches: dict[str, str] = field(default_factory=dict)
+    teacher_comment_branches: dict[str, str] = field(default_factory=dict)
     semester_template: str | None = None
     end_year_template: str | None = None
     periods: tuple[str, ...] = ("Q1", "Q2", "Q3", "Q4")
@@ -124,6 +125,7 @@ def load_grade_config(grade: int) -> GradeConfig:
         scoring_template=data["scoring_template"],
         report_template=report_template or next(iter(report_branches.values()), None),
         report_branches=report_branches,
+        teacher_comment_branches=data.get("teacher_comment_branches", {}),
         semester_template=data.get("semester_template"),
         end_year_template=data.get("end_year_template"),
         periods=tuple(data.get("periods", ["Q1", "Q2", "Q3", "Q4"])),

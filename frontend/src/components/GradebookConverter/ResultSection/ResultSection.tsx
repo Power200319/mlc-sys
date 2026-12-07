@@ -94,8 +94,8 @@ export const ResultSection = ({ result, onGenerateReports, generatingReports = f
                   </svg>
                 </span>
                 <div className="download-btn-content">
-                  <span>Download {reportOutput.branch ? `${reportOutput.branch} Branch ` : ''}Student {reportOutput.format || 'PDF'} Reports (ZIP)</span>
-                  <span className="download-btn-meta">{reportOutput.count} {reportOutput.format || 'PDF'} reports</span>
+                  <span>Download {reportOutput.branch ? `${reportOutput.branch} Branch ` : ''}Student PDFs{reportOutput.teacher_comments_included ? ' + Teacher Comments' : ''} (ZIP)</span>
+                  <span className="download-btn-meta">{reportOutput.count} students</span>
                 </div>
               </a>
               {onGenerateReports && (

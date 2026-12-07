@@ -6,6 +6,7 @@ export interface Output {
   count?: number
   format?: 'PDF' | 'DOCX'
   branch?: string
+  teacher_comments_included?: boolean
 }
 
 export interface Subject {
