@@ -1404,15 +1404,17 @@ def generate_teacher_comment_pdfs(
                 ach_value, attitude_value, improve_value, teacher_value = student.teacher_comments.get(
                     subject.key, ("", "", "", "")
                 )
+                # The left table column contains the printed bilingual labels;
+                # comments belong in the empty wide cell to their right.
                 values = (
-                    (ach_value, fitz.Rect(34, ach_label.y1 + 1, 282, attitude_label.y0 - 3)),
-                    (attitude_value, fitz.Rect(34, attitude_label.y1 + 1, 282, improve_label.y0 - 3)),
+                    (ach_value, fitz.Rect(164, ach_label.y1 + 1, 570, attitude_label.y0 - 3)),
+                    (attitude_value, fitz.Rect(164, attitude_label.y1 + 1, 570, improve_label.y0 - 3)),
                 )
                 following_subject_y = min(
                     (y for page_no, y in subject_positions.values() if page_no == page_index and y > heading_y),
                     default=min(page.rect.height - 30, heading_y + 230),
                 )
-                improve_box = fitz.Rect(34, improve_label.y1 + 1, 282, max(improve_label.y1 + 12, following_subject_y - 8))
+                improve_box = fitz.Rect(164, improve_label.y1 + 1, 570, max(improve_label.y1 + 12, following_subject_y - 8))
                 for value, box in (*values, (improve_value, improve_box)):
                     draw_comment(value, box)
                 if teacher_value and teacher_label:
@@ -1428,6 +1430,31 @@ def generate_teacher_comment_pdfs(
             release_memory()
     finally:
         template.close()
+
+
+def append_teacher_comments_to_report_cards(
+    reports_dir: Path,
+    comments_dir: Path,
+    students: list[Student],
+) -> None:
+    """Append each student's comment-template pages to their report-card PDF."""
+    import fitz
+
+    try:
+        for index, student in enumerate(students):
+            stem = f"{index + 1:02d}-{safe_filename(student.english_name)}"
+            report_path = reports_dir / f"{stem}.pdf"
+            comment_path = comments_dir / f"{stem}-Teacher Comment.pdf"
+            if not report_path.is_file() or not comment_path.is_file():
+                raise ProcessingError(f"Could not join the report card and Teacher Comment for {student.english_name}.")
+            merged_path = reports_dir / f"{stem}.combined.pdf"
+            with fitz.open(report_path) as report, fitz.open(comment_path) as comments:
+                report.insert_pdf(comments)
+                report.save(merged_path, garbage=3, deflate=True)
+            merged_path.replace(report_path)
+            release_memory()
+    finally:
+        shutil.rmtree(comments_dir, ignore_errors=True)
 
 
 def generate_pdf_report_cards(
@@ -1673,7 +1700,11 @@ def generate_pdf_report_cards(
             release_memory()
 
         if teacher_comment_template:
-            generate_teacher_comment_pdfs(teacher_comment_template, reports_dir, uploads[0].students, grade)
+            comment_dir = reports_dir / "teacher-comments"
+            comment_dir.mkdir(parents=True, exist_ok=True)
+            students = uploads[0].students
+            generate_teacher_comment_pdfs(teacher_comment_template, comment_dir, students, grade)
+            append_teacher_comments_to_report_cards(reports_dir, comment_dir, students)
         uploads.clear()
         archive_base = job_dir / Path(reports_filename(grade)).stem
         archive = Path(shutil.make_archive(str(archive_base), "zip", reports_dir))
@@ -1760,7 +1791,11 @@ def generate_pdf_report_cards(
         release_memory()
 
     if teacher_comment_template:
-        generate_teacher_comment_pdfs(teacher_comment_template, reports_dir, uploads[0].students, grade)
+        comment_dir = reports_dir / "teacher-comments"
+        comment_dir.mkdir(parents=True, exist_ok=True)
+        students = uploads[0].students
+        generate_teacher_comment_pdfs(teacher_comment_template, comment_dir, students, grade)
+        append_teacher_comments_to_report_cards(reports_dir, comment_dir, students)
     uploads.clear()
     archive_base = job_dir / Path(reports_filename(grade)).stem
     archive = Path(shutil.make_archive(str(archive_base), "zip", reports_dir))
