@@ -201,6 +201,7 @@ MLCIS_END_YEAR_REPORT_TEMPLATE = os.environ.get(
 # Kept as a compatibility alias for deployments that already set this name.
 MLCIS_REPORT_TEMPLATE = os.environ.get("MLCIS_REPORT_TEMPLATE", MLCIS_QUARTER_REPORT_TEMPLATE)
 MLCIS_JOB_DIR = BASE_DIR / "runtime" / "jobs"
+MLCIS_TASK_DIR = BASE_DIR / "runtime" / "tasks"
 # Input uploads are erased as soon as processing finishes. Download outputs are
 # available only briefly and are removed after download or this time limit.
 # A teacher needs enough time to download and review the scoring workbook

@@ -10,10 +10,8 @@ from .early_years import consume_early_years_output, early_years_profiles, proce
 from .services import (
     ProcessingError,
     consume_output,
-    generate_reports_for_job,
-    generate_reports_from_scoring_upload,
-    process_gradebooks,
 )
+from . import task_queue
 
 logger = logging.getLogger(__name__)
 
@@ -86,18 +84,21 @@ def process(request):
     except (TypeError, ValueError):
         grade = 6
     try:
-        return JsonResponse(
-            process_gradebooks(
-                uploads,
-                request.POST.get("period", ""),
-                request.FILES.get("scoring_workbook"),
-                request.POST.get("print_stage", ""),
-                grade,
-            ),
-            status=201,
+        task_id = task_queue.enqueue(
+            "process",
+            {
+                "period": request.POST.get("period", ""),
+                "print_stage": request.POST.get("print_stage", ""),
+                "grade": grade,
+            },
+            {
+                "gradebooks": uploads,
+                "scoring_workbook": request.FILES.get("scoring_workbook"),
+            },
         )
-    except ProcessingError as error:
-        return JsonResponse({"error": str(error)}, status=400)
+        return JsonResponse({"task_id": task_id, "status": "queued"}, status=202)
+    except OverflowError as error:
+        return JsonResponse({"error": str(error)}, status=429)
     except Exception:
         return JsonResponse({"error": "Processing failed unexpectedly. No output has been marked successful."}, status=500)
 
@@ -113,30 +114,35 @@ def generate_reports(request):
         job_id = request.POST.get("job_id", "")
         scoring_workbook = request.FILES.get("scoring_workbook")
         attendance_workbook = request.FILES.get("attendance_workbook")
-        if not job_id:
-            return JsonResponse(
-                generate_reports_from_scoring_upload(
-                    scoring_workbook,
-                    grade,
-                    request.POST.get("period", ""),
-                    request.POST.get("academic_year", ""),
-                    request.POST.get("branch", ""),
-                    attendance_workbook,
-                ),
-                status=201,
-            )
-        return JsonResponse(
-            generate_reports_for_job(
-                job_id, grade, request.POST.get("branch", ""), scoring_workbook,
-                attendance_workbook,
-            ),
-            status=201,
+        operation = "generate_direct" if not job_id else "generate_review"
+        task_id = task_queue.enqueue(
+            operation,
+            {
+                "job_id": job_id,
+                "grade": grade,
+                "period": request.POST.get("period", ""),
+                "academic_year": request.POST.get("academic_year", ""),
+                "branch": request.POST.get("branch", ""),
+            },
+            {
+                "scoring_workbook": scoring_workbook,
+                "attendance_workbook": attendance_workbook,
+            },
         )
-    except ProcessingError as error:
-        return JsonResponse({"error": str(error)}, status=400)
+        return JsonResponse({"task_id": task_id, "status": "queued"}, status=202)
+    except OverflowError as error:
+        return JsonResponse({"error": str(error)}, status=429)
     except Exception:
         logger.exception("Report generation failed")
         return JsonResponse({"error": "Student card generation failed unexpectedly."}, status=500)
+
+
+@require_GET
+def task_status(request, task_id):
+    state = task_queue.task_status(task_id)
+    if state is None:
+        return JsonResponse({"error": "This queued task was not found or has expired."}, status=404)
+    return JsonResponse(state)
 
 
 @require_GET

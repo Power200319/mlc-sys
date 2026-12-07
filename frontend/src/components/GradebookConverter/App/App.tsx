@@ -29,12 +29,27 @@ const App = () => {
   const [directAttendanceFile, setDirectAttendanceFile] = useState<File | null>(null)
   const [scoringWorkbook, setScoringWorkbook] = useState<File | null>(null)
   const [generatingReports, setGeneratingReports] = useState(false)
+  const [taskMessage, setTaskMessage] = useState('')
 
   const { files, addFiles, removeFile, clearAllFiles } = useFileSelection()
   const { processing, progress, error, result, startProcessing, updateProgress, finishProcessing, setError, reset } =
     useProcessing()
 
   const selectedPackage = printPackages.find((p) => p.value === printStage) || printPackages[0]
+
+  const waitForTask = async (apiBase: string, taskId: string, branch: string, onStatus: (message: string) => void) => {
+    while (true) {
+      const response = await fetch(`${apiBase}/api/tasks/${taskId}/`)
+      const state = await response.json()
+      if (!response.ok) throw new Error(state.error || 'Could not read the queued task status.')
+      if (state.status === 'complete') return state.result
+      if (state.status === 'failed') throw new Error(state.error || 'The queued task failed.')
+      onStatus(state.status === 'queued'
+        ? `Branch ${branch} is waiting in queue${state.queue_position ? ` · position ${state.queue_position}` : ''}…`
+        : `Generating report cards for branch ${branch}…`)
+      await new Promise((resolve) => window.setTimeout(resolve, 2000))
+    }
+  }
 
   useEffect(() => {
     const fetchGrades = async () => {
@@ -133,14 +148,12 @@ const App = () => {
       }, 1200)
       const response = await fetch(`${apiBase}/api/process/`, { method: 'POST', body: data })
       window.clearTimeout(processingNotice)
-
-      updateProgress('Processing gradebooks…', 60)
       const payload = await response.json()
-
-      updateProgress('Finalizing…', 90)
       if (!response.ok) throw new Error(payload.error || 'Import failed. Please try again.')
-
-      finishProcessing(true, payload as Result)
+      updateProgress('Added to the processing queue…', 50)
+      const resultPayload = await waitForTask(apiBase, payload.task_id, 'scoring workbook', (message) => updateProgress(message, 65))
+      updateProgress('Finalizing…', 90)
+      finishProcessing(true, resultPayload as Result)
     } catch (requestError) {
       finishProcessing(false, requestError instanceof Error ? requestError : new Error('An unexpected error occurred.'))
     } finally {
@@ -158,6 +171,7 @@ const App = () => {
       return
     }
     setGeneratingReports(true)
+    setTaskMessage('Uploading to the report queue…')
     setError('')
     const data = new FormData()
     data.append('grade', String(grade))
@@ -171,21 +185,23 @@ const App = () => {
       const response = await fetch(`${apiBase}/api/generate-reports/`, { method: 'POST', body: data })
       const payload = await response.json()
       if (!response.ok) throw new Error(payload.error || 'Student card generation failed.')
+      setTaskMessage('Queued…')
+      const resultPayload = await waitForTask(apiBase, payload.task_id, directBranch, setTaskMessage)
       const directResult: Result = {
-        job_id: payload.job_id,
+        job_id: resultPayload.job_id,
         print_stage: directPeriod === 'Q3' ? 'P3' : 'P1',
         period: directPeriod,
         grade,
-        grade_label: payload.grade_label,
-        report_branches: payload.report_branches,
+        grade_label: resultPayload.grade_label,
+        report_branches: resultPayload.report_branches,
         print_label: `Report Cards ${directPeriod}`,
-        student_count: payload.student_count,
-        populated_students: payload.student_count,
-        subjects: payload.subjects || [],
-        warnings: payload.warnings || [],
+        student_count: resultPayload.student_count,
+        populated_students: resultPayload.student_count,
+        subjects: resultPayload.subjects || [],
+        warnings: resultPayload.warnings || [],
         outputs: {
           scoring: { available: false },
-          report_cards: payload.report_cards as Output,
+          report_cards: resultPayload.report_cards as Output,
         },
       }
       finishProcessing(true, directResult)
@@ -193,12 +209,14 @@ const App = () => {
       setError(requestError instanceof Error ? requestError.message : 'Student card generation failed.')
     } finally {
       setGeneratingReports(false)
+      setTaskMessage('')
     }
   }
 
   const generateReportsFromReview = async (branch: string, reviewedWorkbook: File, attendanceFile?: File | null) => {
     if (!result) return
     setGeneratingReports(true)
+    setTaskMessage('Uploading to the report queue…')
     setError('')
     const data = new FormData()
     data.append('job_id', result.job_id)
@@ -211,15 +229,18 @@ const App = () => {
       const response = await fetch(`${apiBase}/api/generate-reports/`, { method: 'POST', body: data })
       const payload = await response.json()
       if (!response.ok) throw new Error(payload.error || 'Student card generation failed.')
+      setTaskMessage('Queued…')
+      const resultPayload = await waitForTask(apiBase, payload.task_id, branch, setTaskMessage)
       finishProcessing(true, {
         ...result,
-        warnings: [...result.warnings, ...(payload.warnings || [])],
-        outputs: { ...result.outputs, report_cards: payload.report_cards },
+        warnings: [...result.warnings, ...(resultPayload.warnings || [])],
+        outputs: { ...result.outputs, report_cards: resultPayload.report_cards },
       })
     } catch (requestError) {
       setError(requestError instanceof Error ? requestError.message : 'Student card generation failed.')
     } finally {
       setGeneratingReports(false)
+      setTaskMessage('')
     }
   }
 
@@ -309,6 +330,7 @@ const App = () => {
             </section>}
 
             {error && <Alert type="error" message={error} />}
+            {taskMessage && <p className="task-queue-status" role="status" aria-live="polite">{taskMessage}</p>}
 
             {inputMode === 'e-grade' && <ActionBar
               onProcess={processGradebooks}

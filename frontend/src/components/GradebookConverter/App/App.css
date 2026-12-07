@@ -83,3 +83,8 @@
     grid-column: 1;
   }
 }
+.task-queue-status {
+  margin: 0.75rem 0;
+  color: #2457bd;
+  font-weight: 600;
+}
