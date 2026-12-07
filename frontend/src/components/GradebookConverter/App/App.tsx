@@ -357,10 +357,15 @@ const App = () => {
             </section>}
 
             {error && <Alert type="error" message={error} />}
-            {taskMessage && <div className="task-queue-status" role="status" aria-live="polite">
-              <span>{taskMessage}</span>
-              <span className="task-elapsed">បានចំណាយពេល៖ {taskElapsed} · កំពុងវាស់ពេលដំណើរការ</span>
-              <div className="task-indeterminate-bar"><span /></div>
+            {(taskMessage || (processing && progress)) && <div className="task-modal-backdrop" role="presentation">
+              <section className="task-modal" role="dialog" aria-modal="true" aria-live="polite" aria-labelledby="task-modal-title">
+                <div className="task-modal-spinner" aria-hidden="true" />
+                <h2 id="task-modal-title">កំពុងដំណើរការ</h2>
+                <p className="task-modal-message">{taskMessage || progress?.stage}</p>
+                <p className="task-elapsed">បានចំណាយពេល៖ {taskElapsed || 'កំពុងដំណើរការ'} · កំពុងវាស់ពេល</p>
+                <div className="task-indeterminate-bar"><span /></div>
+                <p className="task-modal-hint">សូមរង់ចាំ កុំបិទទំព័រនេះ។</p>
+              </section>
             </div>}
 
             {inputMode === 'e-grade' && <ActionBar
