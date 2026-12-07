@@ -614,6 +614,12 @@ def report_values(
         for key in config.subject_score_keys
     ]
     card_fields = roster_student.card_fields
+    group_value = str(roster_student.group or "").strip()
+    # Some scoring workbooks contain lowercase l characters in Roman-numeral
+    # groups (for example, "lll" for III). Render these as capital Roman I's.
+    if group_value and all(character.casefold() in {"i", "l", "v"} for character in group_value):
+        group_value = group_value.upper().replace("L", "I")
+    grade_label = card_fields.get("GRADE_LABEL", "").strip() or str(grade)
     grades = [card_fields.get(f"SUBJECT_{key}_GRADE", "") for key in config.subject_score_keys]
 
     cell_map = config.report_cell_map
@@ -629,7 +635,8 @@ def report_values(
         "KHMER_NAME": roster_student.khmer_name,
         "STUDENT_ID": roster_student.student_id,
         "SEX": roster_student.sex,
-        "GROUP": roster_student.group,
+        "GROUP": group_value,
+        "GRADE_LABEL": grade_label,
     }
 
     # The new Q1 Word templates use duplicate F-cell merge fields. Their rows
@@ -1412,7 +1419,7 @@ def generate_teacher_comment_pdfs(
             header_values = (
                 ("Ref. No", student.number or student_index + 1, (118, 95, 190, 112)),
                 ("Student Name", student.english_name, (158, 114, 440, 133)),
-                ("Grade", str(grade), (532, 114, 575, 133)),
+                ("Grade", student.card_fields.get("GRADE_LABEL", str(grade)), (532, 114, 575, 133)),
             )
             for _, value, box in header_values:
                 first_page.insert_textbox(
@@ -1463,7 +1470,7 @@ def generate_teacher_comment_pdfs(
                     draw_comment(
                         teacher_value,
                         fitz.Rect(teacher_label.x1 + 9, teacher_label.y0 + 1, 565, teacher_label.y1 + 8),
-                        size=10.5,
+                        size=10,
                     )
 
             student_name = safe_filename(student.english_name)
@@ -1556,8 +1563,13 @@ def generate_pdf_report_cards(
             css = (
                 font_css
                 + f"html,body,div{{margin:0;padding:0;font-family:KhmerCard;font-size:{size}pt;"
-                + f"line-height:1.0;text-align:{align};color:rgb({int(color[0]*255)},{int(color[1]*255)},{int(color[2]*255)});}}"
+                + f"line-height:1.2;text-align:{align};color:rgb({int(color[0]*255)},{int(color[1]*255)},{int(color[2]*255)});}}"
             )
+            # Khmer vowel/diacritic marks can extend above the font's nominal
+            # line box. Give the name room above and below so its first glyph
+            # is not clipped by the template's tight metadata rectangle.
+            bounds.y0 -= 2.5
+            bounds.y1 += 3.5
             page.insert_htmlbox(
                 bounds, f"<div>{safe_value}</div>", css=css, archive=font_archive,
                 scale_low=0.85, overlay=True,
@@ -1701,7 +1713,7 @@ def generate_pdf_report_cards(
                     "ref": values.get("F1"), "khmer_year": academic_year,
                     "khmer_name": values.get("KHMER_NAME"), "khmer_id": values.get("STUDENT_ID"),
                     "year": academic_year, "name": values.get("STUDENT_NAME"),
-                    "id": values.get("STUDENT_ID"), "grade": str(grade),
+                    "id": values.get("STUDENT_ID"), "grade": values.get("GRADE_LABEL", str(grade)),
                     "group": values.get("GROUP"), "sex": values.get("SEX"),
                 }[field]
                 draw_value(
@@ -1775,7 +1787,7 @@ def generate_pdf_report_cards(
         draw_value(page, academic_year, (389, 199, 495, 216), align="left", bold=True)
         draw_value(page, values.get("STUDENT_NAME"), (389, 212, 495, 229), align="left", bold=True, y_shift=2.5)
         draw_value(page, values.get("STUDENT_ID"), (389, 225, 495, 242), align="left", bold=True)
-        draw_value(page, str(grade), (545, 199, 592, 216), align="left")
+        draw_value(page, values.get("GRADE_LABEL", str(grade)), (545, 199, 592, 216), align="left")
         draw_value(page, values.get("GROUP"), (545, 212, 592, 229), align="left")
         draw_value(page, values.get("SEX"), (545, 225, 592, 242), align="left")
 
@@ -2035,6 +2047,18 @@ def build_report_uploads_from_scoring_workbook(
         if sheet_name not in workbook.sheetnames:
             raise ProcessingError(f"The scoring workbook is missing the {sheet_name} sheet.")
         sheet = workbook[sheet_name]
+        grade_label = str(grade)
+        # Scoring sheets identify the class/section in C9 (for example, 8A).
+        # Carry that section onto the card instead of printing only the
+        # numeric grade selected in the upload form.
+        class_header = str(sheet["C9"].value or "").strip()
+        section_match = re.match(
+            rf"^(?:grade\s*)?{grade}\s*[- ]?\s*([A-B])(?:\b|$)",
+            class_header,
+            re.IGNORECASE,
+        )
+        if section_match:
+            grade_label = f"{grade}{section_match.group(1).upper()}"
         header = next(sheet.iter_rows(min_row=13, max_row=13, values_only=True), ())
         credit_header = next(sheet.iter_rows(min_row=12, max_row=12, values_only=True), ())
         credit_values = next(sheet.iter_rows(min_row=14, max_row=14, values_only=True), ())
@@ -2266,7 +2290,7 @@ def build_report_uploads_from_scoring_workbook(
                 display_value(total_absences), display_value(tardiness),
                 display_value(presence_value),
             )
-            card_fields: dict[str, str] = {}
+            card_fields: dict[str, str] = {"GRADE_LABEL": grade_label}
             for section, prefix in (("khmer", "AVERAGE_KHMER"), ("english", "AVERAGE_ENGLISH"), ("overall", "OVERALL")):
                 labels = summary_sections[section]
                 if "average" in labels:
