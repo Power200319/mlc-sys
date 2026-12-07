@@ -1716,10 +1716,23 @@ def generate_pdf_report_cards(
                     "id": values.get("STUDENT_ID"), "grade": values.get("GRADE_LABEL", str(grade)),
                     "group": values.get("GROUP"), "sex": values.get("SEX"),
                 }[field]
+                metadata_y_shifts = {
+                    # Match the label baselines measured from the supplied
+                    # G7-G9 PDF. Textbox metrics put these values off-row when
+                    # using the template's original tight rectangles.
+                    "ref": 3.4,
+                    "khmer_year": -1.2,
+                    "khmer_name": -3.5,
+                    "khmer_id": -3.5,
+                    "name": 0.7,
+                } if grade >= 7 else {}
+                rect = list(rect)
+                if field == "ref" and grade >= 7:
+                    rect[0] += 4.0
                 draw_value(
                     page, val, rect, khmer=field == "khmer_name",
                     bold=field in {"year", "name", "id"}, size=10.5,
-                    y_shift=2.5 if field == "name" else 0,
+                    y_shift=metadata_y_shifts.get(field, 0),
                 )
 
             for key, bounds in zip(left_keys, left_bounds):
