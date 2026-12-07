@@ -217,6 +217,27 @@ def _first_nonempty(values) -> str:
     return next((str(value).strip() for value in values if values and value not in (None, "")), "")
 
 
+def _read_teacher_name_column(sheet, header_row: int = 9, first_data_row: int = 11) -> str:
+    """Read a subject teacher from the column labeled Teacher's Name.
+
+    Standard E-Gradebooks store comments and teacher names in the same
+    Scoring System sheet (usually AP:AS). The standard roster reader does not
+    need those columns, but report/scoring generation still needs the teacher
+    name for the Comment Q sheet.
+    """
+    teacher_column = next((
+        column for column in range(1, sheet.max_column + 1)
+        if "teacher" in str(sheet.cell(header_row, column).value or "").casefold()
+    ), None)
+    if teacher_column is None:
+        return ""
+    for row in range(first_data_row, sheet.max_row + 1):
+        value = sheet.cell(row, teacher_column).value
+        if value not in (None, ""):
+            return str(value).strip()
+    return ""
+
+
 def _read_multi_subject_sheet(sheet, sheet_name: str) -> tuple[list[Student], str]:
     """Read one already-loaded actual subject worksheet."""
     limit = min(sheet.max_column, 100)
@@ -1986,7 +2007,7 @@ def build_subject_uploads(path: Path, filename: str, grade: int = 6) -> list[Sub
                     if standard_layout:
                         try:
                             candidate_students = _read_subject_students_sheet(sheet)
-                            teacher = ""
+                            teacher = _read_teacher_name_column(sheet)
                         except ProcessingError:
                             candidate_students, teacher = _read_multi_subject_sheet(sheet, sheet_name)
                     else:
