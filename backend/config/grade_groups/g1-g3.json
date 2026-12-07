@@ -2,8 +2,22 @@
   "label": "G1-G3 profile",
   "scoring_template": "templates/grade_groups/g1-g3.xlsm",
   "report_template": "templates/report_cards/PL/assets/g1-g3-q1-clean-template.pdf",
-  "report_branches": {"PL": "templates/report_cards/PL/assets/g1-g3-q1-clean-template.pdf"},
-  "teacher_comment_branches": {"PL": "templates/report_cards/PL/assets/teacher-comment-g1-g3.pdf"},
+  "report_branches": {
+    "PL": "templates/report_cards/PL/assets/g1-g3-q1-clean-template.pdf",
+    "BMC": "templates/report_cards/BMC/assets/g1-g3-q1-clean-template.pdf",
+    "CAR": "templates/report_cards/CAR/assets/g1-g3-q1-clean-template.pdf",
+    "CKD": "templates/report_cards/CKD/assets/g1-g3-q1-clean-template.pdf",
+    "GPP": "templates/report_cards/GPP/assets/g1-g3-q1-clean-template.pdf",
+    "PPT": "templates/report_cards/PPT/assets/g1-g3-q1-clean-template.pdf"
+  },
+  "teacher_comment_branches": {
+    "PL": "templates/report_cards/PL/assets/teacher-comment-g1-g3.pdf",
+    "BMC": "templates/report_cards/PL/assets/teacher-comment-g1-g3.pdf",
+    "CAR": "templates/report_cards/PL/assets/teacher-comment-g1-g3.pdf",
+    "CKD": "templates/report_cards/PL/assets/teacher-comment-g1-g3.pdf",
+    "GPP": "templates/report_cards/PL/assets/teacher-comment-g1-g3.pdf",
+    "PPT": "templates/report_cards/PL/assets/teacher-comment-g1-g3.pdf"
+  },
   "periods": ["Q1", "Q2", "Q3", "Q4"],
   "period_sheets": {"Q1": "Q1", "Q2": "Q2", "Q3": "Q3", "Q4": "Q4"},
   "comment_sheets": {"Q1": "Comment Q1", "Q2": "Comment Q2", "Q3": "Comment Q3", "Q4": "Comment Q4"},
