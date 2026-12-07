@@ -1349,6 +1349,62 @@ def generate_teacher_comment_pdfs(
                 "Teacher Comment PDF is missing subject sections for: " + ", ".join(missing)
             )
 
+        def nearest_label(rectangles, after_y):
+            choices = [rect for rect in rectangles if rect.y0 > after_y and rect.y0 < after_y + 220]
+            return min(choices, key=lambda rect: rect.y0) if choices else None
+
+        comment_layouts: dict[str, tuple[Any, Any, Any, Any, float, float]] = {}
+        for subject in config.subjects:
+            page_index, heading_y = subject_positions[subject.key]
+            page = template[page_index]
+            achievement = page.search_for("Achievement")
+            attitude = page.search_for("Attitude")
+            improve = page.search_for("Area to improve")
+            teacher = page.search_for("Teacher’s Name") or page.search_for("Teacher's Name")
+            ach_label = nearest_label(achievement, heading_y)
+            attitude_label = nearest_label(attitude, heading_y)
+            improve_label = nearest_label(improve, heading_y)
+            teacher_label = nearest_label(teacher, max(0, heading_y - 80))
+            if not (ach_label and attitude_label and improve_label):
+                continue
+
+            centers = [rect.y0 + rect.height / 2 for rect in (ach_label, attitude_label, improve_label)]
+            min_x = max(rect.x1 for rect in (ach_label, attitude_label, improve_label)) + 4
+            vertical_lines: dict[int, set[int]] = {}
+
+            def consider_vertical(x0: float, y0: float, x1: float, y1: float) -> None:
+                if abs(x1 - x0) > 1.0 or abs(y1 - y0) < 12:
+                    return
+                x = (x0 + x1) / 2
+                if x <= min_x or x >= page.rect.width - 45:
+                    return
+                key = round(x)
+                top, bottom = sorted((y0, y1))
+                for row_index, center in enumerate(centers):
+                    if top - 3 <= center <= bottom + 3:
+                        vertical_lines.setdefault(key, set()).add(row_index)
+
+            for drawing in page.get_drawings():
+                for item in drawing.get("items", ()):
+                    if item[0] == "l":
+                        first, second = item[1], item[2]
+                        consider_vertical(first.x, first.y, second.x, second.y)
+                    elif item[0] == "re":
+                        rect = item[1]
+                        consider_vertical(rect.x0, rect.y0, rect.x0, rect.y1)
+                        consider_vertical(rect.x1, rect.y0, rect.x1, rect.y1)
+            divider_candidates = [x for x, rows in vertical_lines.items() if len(rows) >= 2]
+            divider_x = min(divider_candidates, key=lambda x: (abs(x - 178), x)) if divider_candidates else 170
+            comment_left = min(page.rect.width - 35, divider_x + 8)
+            following_subject_y = min(
+                (y for other_page, y in subject_positions.values() if other_page == page_index and y > heading_y),
+                default=min(page.rect.height - 30, heading_y + 230),
+            )
+            comment_layouts[subject.key] = (
+                ach_label, attitude_label, improve_label, teacher_label,
+                comment_left, following_subject_y,
+            )
+
         font_archive, font_css, _, _, _ = pdf_report_font_archive()
         for student_index, student in enumerate(students):
             document = fitz.open(template_path)
@@ -1365,16 +1421,12 @@ def generate_teacher_comment_pdfs(
                 )
 
             for subject in config.subjects:
-                page_index, heading_y = subject_positions[subject.key]
+                page_index, _ = subject_positions[subject.key]
                 page = document[page_index]
-                achievement = page.search_for("Achievement")
-                attitude = page.search_for("Attitude")
-                improve = page.search_for("Area to improve")
-                teacher = page.search_for("Teacher’s Name") or page.search_for("Teacher's Name")
-                # Each form block is the nearest label group below its own title.
-                def next_label(rectangles, after_y):
-                    choices = [rect for rect in rectangles if rect.y0 > after_y and rect.y0 < after_y + 220]
-                    return min(choices, key=lambda rect: rect.y0) if choices else None
+                layout = comment_layouts.get(subject.key)
+                if not layout:
+                    continue
+                ach_label, attitude_label, improve_label, teacher_label, comment_left, following_subject_y = layout
 
                 def draw_comment(value: str, box, size: float = 10.5) -> None:
                     if not value:
@@ -1395,26 +1447,16 @@ def generate_teacher_comment_pdfs(
                             lineheight=1.1, color=(0, 0, 0), overlay=True,
                         )
 
-                ach_label = next_label(achievement, heading_y)
-                attitude_label = next_label(attitude, heading_y)
-                improve_label = next_label(improve, heading_y)
-                teacher_label = next_label(teacher, max(0, heading_y - 80))
-                if not (ach_label and attitude_label and improve_label):
-                    continue
                 ach_value, attitude_value, improve_value, teacher_value = student.teacher_comments.get(
                     subject.key, ("", "", "", "")
                 )
                 # The left table column contains the printed bilingual labels;
                 # comments belong in the empty wide cell to their right.
                 values = (
-                    (ach_value, fitz.Rect(178, ach_label.y0 - 1, 570, attitude_label.y0 - 8)),
-                    (attitude_value, fitz.Rect(178, attitude_label.y0 - 1, 570, improve_label.y0 - 8)),
+                    (ach_value, fitz.Rect(comment_left, ach_label.y0 - 1, 570, attitude_label.y0 - 8)),
+                    (attitude_value, fitz.Rect(comment_left, attitude_label.y0 - 1, 570, improve_label.y0 - 8)),
                 )
-                following_subject_y = min(
-                    (y for page_no, y in subject_positions.values() if page_no == page_index and y > heading_y),
-                    default=min(page.rect.height - 30, heading_y + 230),
-                )
-                improve_box = fitz.Rect(178, improve_label.y0 - 1, 570, max(improve_label.y0 + 15, following_subject_y - 10))
+                improve_box = fitz.Rect(comment_left, improve_label.y0 - 1, 570, max(improve_label.y0 + 15, following_subject_y - 10))
                 for value, box in (*values, (improve_value, improve_box)):
                     draw_comment(value, box)
                 if teacher_value and teacher_label:
