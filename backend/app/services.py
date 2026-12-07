@@ -1563,7 +1563,7 @@ def generate_pdf_report_cards(
             css = (
                 font_css
                 + f"html,body,div{{margin:0;padding:0;font-family:KhmerCard;font-size:{size}pt;"
-                + f"line-height:1.2;text-align:{align};color:rgb({int(color[0]*255)},{int(color[1]*255)},{int(color[2]*255)});}}"
+                + f"line-height:1.8;text-align:{align};color:rgb({int(color[0]*255)},{int(color[1]*255)},{int(color[2]*255)});}}"
             )
             # Khmer vowel/diacritic marks can extend above the font's nominal
             # line box. Give the name room above and below so its first glyph
@@ -1725,7 +1725,7 @@ def generate_pdf_report_cards(
                     # insert_htmlbox adds the Khmer font's ascent/line-height
                     # inside the rectangle. Start the box lower so the name's
                     # shaped-text baseline matches the printed Khmer label.
-                    "khmer_name": 4.4,
+                    "khmer_name": 1.25,
                     "khmer_id": 3.3,
                     "name": 0.7,
                 } if grade >= 7 else {}
