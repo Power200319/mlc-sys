@@ -1721,9 +1721,12 @@ def generate_pdf_report_cards(
                     # G7-G9 PDF. Textbox metrics put these values off-row when
                     # using the template's original tight rectangles.
                     "ref": 3.4,
-                    "khmer_year": -1.2,
-                    "khmer_name": -3.5,
-                    "khmer_id": -3.5,
+                    "khmer_year": 1.36,
+                    # insert_htmlbox adds the Khmer font's ascent/line-height
+                    # inside the rectangle. Start the box lower so the name's
+                    # shaped-text baseline matches the printed Khmer label.
+                    "khmer_name": 4.4,
+                    "khmer_id": 3.3,
                     "name": 0.7,
                 } if grade >= 7 else {}
                 rect = list(rect)
