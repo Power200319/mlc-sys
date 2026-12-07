@@ -2052,8 +2052,11 @@ def build_report_uploads_from_scoring_workbook(
         # Carry that section onto the card instead of printing only the
         # numeric grade selected in the upload form.
         class_header = str(sheet["C9"].value or "").strip()
-        section_match = re.match(
-            rf"^(?:grade\s*)?{grade}\s*[- ]?\s*([A-B])(?:\b|$)",
+        # A copied scoring template can retain a stale numeric grade in C9
+        # (for example, "4A" in a workbook uploaded for Grade 8). The chosen
+        # grade is authoritative; reuse only the A/B section from that header.
+        section_match = re.fullmatch(
+            r"\s*(?:grade\s*)?\d*\s*[- ]?\s*([A-B])\s*",
             class_header,
             re.IGNORECASE,
         )
