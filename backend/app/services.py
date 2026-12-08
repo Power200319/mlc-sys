@@ -1566,6 +1566,7 @@ def generate_pdf_report_cards(
         raise ProcessingError("No students are available for report-card generation.")
 
     student_count = len(uploads[0].students)
+    class_label = report_class_label(uploads, grade)
     reports_dir = job_dir / "student-report-cards"
     shutil.rmtree(reports_dir, ignore_errors=True)
     reports_dir.mkdir(parents=True, exist_ok=True)
@@ -1821,7 +1822,7 @@ def generate_pdf_report_cards(
             generate_teacher_comment_pdfs(teacher_comment_template, comment_dir, students, grade)
             append_teacher_comments_to_report_cards(reports_dir, comment_dir, students)
         uploads.clear()
-        archive_base = job_dir / Path(reports_filename(grade)).stem
+        archive_base = job_dir / Path(reports_filename(grade, class_label)).stem
         archive = Path(shutil.make_archive(str(archive_base), "zip", reports_dir))
         return archive, student_count, "PDF", None
 
@@ -1913,7 +1914,7 @@ def generate_pdf_report_cards(
         generate_teacher_comment_pdfs(teacher_comment_template, comment_dir, students, grade)
         append_teacher_comments_to_report_cards(reports_dir, comment_dir, students)
     uploads.clear()
-    archive_base = job_dir / Path(reports_filename(grade)).stem
+    archive_base = job_dir / Path(reports_filename(grade, class_label)).stem
     archive = Path(shutil.make_archive(str(archive_base), "zip", reports_dir))
     return archive, student_count, "PDF", None
 
@@ -1929,6 +1930,7 @@ def generate_report_cards(
 ) -> tuple[Path, int, str, str | None]:
     if not template_path.exists():
         raise ProcessingError("The report-card template file could not be found.")
+    class_label = report_class_label(uploads, grade)
     if template_path.suffix.lower() == ".pdf":
         return generate_pdf_report_cards(
             template_path, job_dir, uploads, academic_year, period, grade, teacher_comment_template
@@ -1982,7 +1984,7 @@ def generate_report_cards(
             report_card_memory(f"after-pdf-branding:{pdf_path.name}")
     for docx_path in reports_dir.glob("*.docx"):
         docx_path.unlink()
-    archive_base = job_dir / Path(reports_filename(grade)).stem
+    archive_base = job_dir / Path(reports_filename(grade, class_label)).stem
     archive = Path(shutil.make_archive(str(archive_base), "zip", reports_dir))
     return archive, student_count, report_format, conversion_warning
 
@@ -2811,17 +2813,39 @@ def output_filename(grade: int = 6) -> str:
     return f"G{config.grade} Scoring System Final 2026-2027-MLCIS{extension}"
 
 
-def reports_filename(grade: int = 6) -> str:
+def report_class_label(uploads: list[SubjectUpload], grade: int) -> str:
+    if uploads and uploads[0].students:
+        label = str(uploads[0].students[0].card_fields.get("GRADE_LABEL", "") or "").strip()
+        match = re.fullmatch(r"(?:grade\s*)?\d*\s*[- ]?\s*([A-B])", label, re.IGNORECASE)
+        if match:
+            return f"{grade}{match.group(1).upper()}"
+    return str(grade)
+
+
+def scoring_download_filename(grade: int, class_label: str = "") -> str:
     config = load_grade_config(grade)
-    return f"Report Card G{config.grade}.zip"
+    section = re.fullmatch(r"(?:grade\s*)?\d*\s*[- ]?\s*([A-B])", str(class_label or ""), re.IGNORECASE)
+    label = f"{grade}{section.group(1).upper()}" if section else str(grade)
+    extension = Path(config.scoring_template).suffix or ".xlsm"
+    return f"G{label} Scoring System Final 2026-2027-MLCIS{extension}"
 
 
-def save_report_context(job_dir: Path, academic_year: str, period: str, grade: int) -> None:
+def reports_filename(grade: int = 6, class_label: str = "") -> str:
+    config = load_grade_config(grade)
+    section = re.fullmatch(r"(?:grade\s*)?\d*\s*[- ]?\s*([A-B])", str(class_label or ""), re.IGNORECASE)
+    label = f"{config.grade}{section.group(1).upper()}" if section else str(config.grade)
+    return f"Report Card G{label}.zip"
+
+
+def save_report_context(
+    job_dir: Path, academic_year: str, period: str, grade: int, class_label: str = ""
+) -> None:
     """Persist job metadata; student report data is read back from the scoring workbook."""
     payload = {
         "academic_year": academic_year,
         "period": period,
         "grade": grade,
+        "class_label": class_label,
     }
     (job_dir / "report-context.json").write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
 
@@ -2883,6 +2907,8 @@ def generate_reports_for_job(
             shutil.rmtree(calculated_path.parent.parent, ignore_errors=True)
     release_memory()
     report_card_memory("after-scoring-workbook-read")
+    class_label = report_class_label(uploads, grade)
+    save_report_context(job_dir, academic_year, period, grade, class_label)
     archive, count, report_format, warning = generate_report_cards(
         template, job_dir, uploads, academic_year, period, grade, comment_template
     )
@@ -3089,7 +3115,7 @@ def process_gradebooks(
             + ". Open those source sheets in Excel, recalculate, save, then upload again."
         )
     warnings.extend(replacements)
-    save_report_context(job_dir, academic_year, period, grade)
+    save_report_context(job_dir, academic_year, period, grade, class_label)
     if stage and not stage["report"]:
         exam_label = "Exam 1" if period == "Q2" else "Exam 2"
         report_reason = f"Enter {exam_label} manually in the downloaded scoring workbook, then recalculate and print the Final Semester sheet."
@@ -3110,7 +3136,7 @@ def process_gradebooks(
         "subjects": [{"name": item.mapping.label, "source_subject": item.subject_name, "source_period": item.source_period} for item in subject_uploads],
         "warnings": warnings,
         "outputs": {
-            "scoring": {"filename": scoring_output.name, "available": True, "download": f"/api/download/{job_id}/scoring/", "vba_preserved": vba_preserved, "fields_transferred": transferred_scores, "comments_transferred": transferred_comments},
+            "scoring": {"filename": scoring_download_filename(grade, class_label), "available": True, "download": f"/api/download/{job_id}/scoring/", "vba_preserved": vba_preserved, "fields_transferred": transferred_scores, "comments_transferred": transferred_comments},
             "report_cards": report_output,
         },
     }
@@ -3121,15 +3147,22 @@ def source_academic_year(path: Path) -> str:
 
 
 def output_path(job_id: str, kind: str, grade: int = 6) -> Path:
+    if not job_id.isalnum():
+        raise ProcessingError("Requested output was not found.")
+    job_dir = Path(settings.MLCIS_JOB_DIR) / job_id
+    context_path = job_dir / "report-context.json"
+    try:
+        context = json.loads(context_path.read_text(encoding="utf-8"))
+        class_label = str(context.get("class_label", ""))
+    except (OSError, ValueError):
+        class_label = ""
     if kind == "scoring":
         filename = output_filename(grade)
     elif kind == "report_cards":
-        filename = reports_filename(grade)
+        filename = reports_filename(grade, class_label)
     else:
         raise ProcessingError("Requested output was not found.")
-    if not job_id.isalnum():
-        raise ProcessingError("Requested output was not found.")
-    path = Path(settings.MLCIS_JOB_DIR) / job_id / filename
+    path = job_dir / filename
     if not path.exists():
         raise ProcessingError("Requested output was not found.")
     return path
@@ -3140,7 +3173,15 @@ def consume_output(job_id: str, kind: str, grade: int = 6) -> tuple[bytes, str]:
     purge_expired_jobs()
     path = output_path(job_id, kind, grade)
     content = path.read_bytes()
-    filename = path.name
+    if kind == "scoring":
+        context_path = path.parent / "report-context.json"
+        try:
+            class_label = json.loads(context_path.read_text(encoding="utf-8")).get("class_label", "")
+        except (OSError, ValueError):
+            class_label = ""
+        filename = scoring_download_filename(grade, class_label)
+    else:
+        filename = path.name
     if kind == "report_cards":
         path.unlink(missing_ok=True)
         shutil.rmtree(path.parent / "student-report-cards", ignore_errors=True)
