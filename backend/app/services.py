@@ -241,12 +241,28 @@ def _read_teacher_name_column(sheet, header_row: int = 9, first_data_row: int = 
 def _read_multi_subject_sheet(sheet, sheet_name: str) -> tuple[list[Student], str]:
     """Read one already-loaded actual subject worksheet."""
     limit = min(sheet.max_column, 100)
-    total_column = next((column for column in range(1, limit) if str(sheet.cell(9, column).value or "").strip().casefold() == "total" and "letter" in str(sheet.cell(9, column + 1).value or "").casefold()), None)
-    if total_column is None and sheet_name == "Health Education ":
-        total_column = 14
+    header_row = next((
+        row
+        for row in (9, 7, 8, 6)
+        for column in range(1, limit)
+        if str(sheet.cell(row, column).value or "").strip().casefold() == "total"
+        and "letter" in str(sheet.cell(row, column + 1).value or "").casefold()
+    ), 9)
+    total_column = next((
+        column for column in range(1, limit)
+        if str(sheet.cell(header_row, column).value or "").strip().casefold() == "total"
+        and "letter" in str(sheet.cell(header_row, column + 1).value or "").casefold()
+    ), None)
+    # Health Education's supplied form labels its compact Total header in row 7
+    # differently in some Excel/Numbers exports; its approved Total column is N.
+    if total_column is None and sheet_name.strip().casefold() == "health education":
+        header_row, total_column = 7, 14
     if total_column is None:
         raise ProcessingError(f"{sheet_name}: could not locate final Total beside Letter Grade.")
-    teacher_column = next((column for column in range(1, limit + 1) if "teacher" in str(sheet.cell(9, column).value or "").casefold()), None)
+    teacher_column = next((
+        column for column in range(1, limit + 1)
+        if "teacher" in str(sheet.cell(header_row, column).value or "").casefold()
+    ), None)
     comment_columns = (teacher_column - 3, teacher_column - 2, teacher_column - 1) if teacher_column and teacher_column > 3 else None
     students: list[Student] = []
     blank_streak = 0
