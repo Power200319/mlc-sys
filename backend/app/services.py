@@ -1709,7 +1709,7 @@ def generate_pdf_report_cards(
             ]
             attendance_x = (215.5, 291.5)
             metadata_rects = {
-                "ref": (80, 185, 130, 198), "khmer_year": (88, 201, 190, 216),
+                "ref": (84, 185, 130, 198), "khmer_year": (88, 201, 190, 216),
                 "khmer_name": (88, 214, 240, 229), "khmer_id": (88, 229, 180, 244),
                 "year": (392, 200, 490, 216), "name": (390, 213, 490, 229),
                 "id": (390, 226, 490, 242), "grade": (555, 200, 590, 216),
@@ -1776,6 +1776,14 @@ def generate_pdf_report_cards(
             output = reports_dir / f"{index + 1:02d}-{safe_filename(values.get('STUDENT_NAME', 'student'))}.pdf"
             document = fitz.open(template_path)
             page = document[0]
+            if grade <= 6:
+                # The PL G4-G6 artwork contains a sample "2" after Ref. No.
+                # Remove only that printed digit before drawing the student's
+                # actual reference number (the other branch templates are blank).
+                page.draw_rect(
+                    fitz.Rect(87.3, 184.5, 94.0, 198.0),
+                    color=None, fill=(1, 1, 1), overlay=True,
+                )
             for field, rect in metadata_rects.items():
                 val = {
                     "ref": values.get("F1"), "khmer_year": academic_year,
