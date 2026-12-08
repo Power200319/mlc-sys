@@ -576,12 +576,18 @@ def populate_scoring_template(
     grade: int = 6,
     *,
     clear_samples: bool = True,
+    class_label: str = "",
 ) -> tuple[int, int]:
     config = load_grade_config(grade)
     workbook = load_workbook(template_path, keep_vba=template_path.suffix.lower() == ".xlsm", keep_links=True)
     try:
         quarter_sheet = workbook[config.period_sheets[period]]
         comment_sheet = workbook[config.comment_sheets[period]]
+        if class_label:
+            # Keep the source class section (for example 1A/2B) on every
+            # quarter sheet; report generation reads the selected quarter's C9.
+            for sheet_name in config.period_sheets.values():
+                workbook[sheet_name]["C9"] = class_label
         roster = uploads[0].students
         first_target_row, first_comment_row = 15, 9
         comment_capacity = comment_sheet.max_row - first_comment_row + 1
@@ -2991,6 +2997,7 @@ def process_gradebooks(
     uploads_by_subject: dict[str, SubjectUpload] = {}
     replacements: list[str] = []
     academic_year = ""
+    class_label = ""
     for number, upload in enumerate(uploads, start=1):
         source_path = job_dir / f"source-{number}.xlsx"
         with source_path.open("wb+") as destination:
@@ -2999,6 +3006,8 @@ def process_gradebooks(
         try:
             if not academic_year:
                 academic_year = source_academic_year(source_path)
+            if not class_label:
+                class_label = _source_setting(source_path, "F17")
             for subject_upload in build_subject_uploads(source_path, upload.name, grade):
                 if subject_upload.source_period and subject_upload.source_period != period:
                     raise ProcessingError(
@@ -3046,6 +3055,7 @@ def process_gradebooks(
             subject_uploads,
             grade,
             clear_samples=scoring_workbook is None,
+            class_label=class_label,
         )
     finally:
         if scoring_workbook is not None:
