@@ -658,6 +658,11 @@ def report_values(
     ]
     card_fields = roster_student.card_fields
     group_value = str(roster_student.group or "").strip()
+    raw_sex = str(roster_student.sex or "").strip()
+    # The Khmer roster codes used in scoring workbooks are abbreviations for
+    # female (ស្រី) and male (ប្រុស). Render Latin letters on the card so the
+    # value remains readable with the report template's English font.
+    sex_value = {"ស": "F", "ប": "M"}.get(raw_sex, raw_sex)
     # Some scoring workbooks contain lowercase l characters in Roman-numeral
     # groups (for example, "lll" for III). Render these as capital Roman I's.
     if group_value and all(character.casefold() in {"i", "l", "v"} for character in group_value):
@@ -668,7 +673,7 @@ def report_values(
     cell_map = config.report_cell_map
     values: dict[str, str] = {
         cell_map.get("english_name", "F2"): roster_student.english_name,
-        cell_map.get("sex", "F5"): roster_student.sex,
+        cell_map.get("sex", "F5"): sex_value,
         cell_map.get("student_id", "F4"): roster_student.student_id,
         cell_map.get("khmer_name", "F3"): roster_student.khmer_name,
         cell_map.get("academic_year", "ACADEMIC_YEAR"): academic_year,
@@ -677,7 +682,7 @@ def report_values(
         "STUDENT_NAME": roster_student.english_name,
         "KHMER_NAME": roster_student.khmer_name,
         "STUDENT_ID": roster_student.student_id,
-        "SEX": roster_student.sex,
+        "SEX": sex_value,
         "GROUP": group_value,
         "GRADE_LABEL": grade_label,
     }
@@ -1520,9 +1525,17 @@ def generate_teacher_comment_pdfs(
                 for value, box in (*values, (improve_value, improve_box)):
                     draw_comment(value, box)
                 if teacher_value and teacher_label:
+                    teacher_top = teacher_label.y0 + 1.85
+                    teacher_bottom = teacher_label.y1 + 10
+                    if any("\u1780" <= character <= "\u17ff" for character in teacher_value):
+                        # Khmer glyphs in the selected font have taller line
+                        # metrics than the template's KhmerOS label. Center
+                        # their text box against that label's visual row.
+                        teacher_top -= 4.3
+                        teacher_bottom -= 4.3
                     draw_comment(
                         teacher_value,
-                        fitz.Rect(teacher_label.x1 + 9, teacher_label.y0 + 1.85, 565, teacher_label.y1 + 10),
+                        fitz.Rect(teacher_label.x1 + 9, teacher_top, 565, teacher_bottom),
                         size=11,
                     )
 
@@ -1874,7 +1887,7 @@ def generate_pdf_report_cards(
         # Student identifiers and academic details.
         draw_value(page, values.get("F1"), (78, 184, 128, 201), align="left", size=11)
         draw_value(page, academic_year, (88, 200, 190, 216), align="left", khmer=True, bold=True)
-        draw_value(page, values.get("KHMER_NAME"), (88, 213, 230, 230), align="left", khmer=True)
+        draw_value(page, values.get("KHMER_NAME"), (88, 213, 230, 230), align="left", khmer=True, y_shift=-1.2)
         draw_value(page, values.get("STUDENT_ID"), (88, 227, 178, 244), align="left", size=11)
         draw_value(page, academic_year, (389, 199, 495, 216), align="left", bold=True)
         draw_value(page, values.get("STUDENT_NAME"), (389, 212, 495, 229), align="left", bold=True, y_shift=2.5)
