@@ -1,0 +1,51 @@
+name: Build Windows desktop installer
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - main
+
+permissions:
+  contents: read
+
+jobs:
+  build-windows:
+    runs-on: windows-latest
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v6
+
+      - name: Set up Python
+        uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: '24'
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Install desktop backend dependencies
+        run: python -m pip install -r backend/requirements-desktop.txt
+
+      - name: Build Windows backend sidecar
+        run: python backend/build_desktop.py
+
+      - name: Install frontend dependencies
+        working-directory: frontend
+        run: npm ci
+
+      - name: Build Windows installer
+        working-directory: frontend
+        run: npm run desktop:package
+
+      - name: Upload installer
+        uses: actions/upload-artifact@v6
+        with:
+          name: mlcis-gradebook-windows
+          path: frontend/release/*.exe
+          if-no-files-found: error
+          retention-days: 30

@@ -1,5 +1,5 @@
-import fcntl
 import logging
+import os
 import time
 
 from django.core.management.base import BaseCommand
@@ -68,12 +68,30 @@ class Command(BaseCommand):
 
     def handle(self, *args, **options):
         lock_path = task_queue._root() / "worker.lock"
-        lock = lock_path.open("w")
-        try:
-            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        except BlockingIOError:
-            self.stdout.write("Another task worker is already running.")
-            return
+        lock = lock_path.open("a+")
+        if os.name == "nt":
+            import msvcrt
+
+            lock.seek(0)
+            if lock.read(1) == "":
+                lock.write("0")
+                lock.flush()
+            lock.seek(0)
+            try:
+                msvcrt.locking(lock.fileno(), msvcrt.LK_NBLCK, 1)
+            except OSError:
+                self.stdout.write("Another task worker is already running.")
+                lock.close()
+                return
+        else:
+            import fcntl
+
+            try:
+                fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except BlockingIOError:
+                self.stdout.write("Another task worker is already running.")
+                lock.close()
+                return
         self.stdout.write("Report task worker started; processing one job at a time.")
         task_queue.recover_interrupted_tasks()
         while True:

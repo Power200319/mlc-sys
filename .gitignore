@@ -10,6 +10,10 @@ backend/venv312/
 __pycache__/
 *.py[cod]
 *.pyo
+backend/build/
+backend/dist/
+backend/*.spec
+frontend/release/
 
 # Environment variables
 .env

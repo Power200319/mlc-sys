@@ -101,6 +101,7 @@ WSGI_APPLICATION = 'backend.wsgi.application'
 # Local development uses SQLite unless a deployment explicitly provides its own
 # DATABASE_URL. Never embed database credentials in source code.
 DATABASE_URL = os.environ.get("DATABASE_URL")
+DESKTOP_DATA_DIR = Path(os.environ.get("MLCIS_DESKTOP_DATA_DIR", BASE_DIR))
 if DATABASE_URL:
     import dj_database_url
     DATABASES = {
@@ -114,7 +115,7 @@ else:
     DATABASES = {
         "default": {
             "ENGINE": "django.db.backends.sqlite3",
-            "NAME": BASE_DIR / "db.sqlite3",
+            "NAME": DESKTOP_DATA_DIR / "db.sqlite3",
         }
     }
 
@@ -158,7 +159,7 @@ STATIC_ROOT = BASE_DIR / 'staticfiles'
 STATICFILES_STORAGE = 'whitenoise.storage.CompressedManifestStaticFilesStorage'
 
 # Security settings for production
-if not DEBUG:
+if not DEBUG and not os.environ.get("MLCIS_DESKTOP_MODE"):
     SECURE_SSL_REDIRECT = True
     SECURE_PROXY_SSL_HEADER = ('HTTP_X_FORWARDED_PROTO', 'https')
     SECURE_HSTS_SECONDS = 31536000
@@ -200,8 +201,8 @@ MLCIS_END_YEAR_REPORT_TEMPLATE = os.environ.get(
 )
 # Kept as a compatibility alias for deployments that already set this name.
 MLCIS_REPORT_TEMPLATE = os.environ.get("MLCIS_REPORT_TEMPLATE", MLCIS_QUARTER_REPORT_TEMPLATE)
-MLCIS_JOB_DIR = BASE_DIR / "runtime" / "jobs"
-MLCIS_TASK_DIR = BASE_DIR / "runtime" / "tasks"
+MLCIS_JOB_DIR = Path(os.environ.get("MLCIS_JOB_DIR", DESKTOP_DATA_DIR / "runtime" / "jobs"))
+MLCIS_TASK_DIR = Path(os.environ.get("MLCIS_TASK_DIR", DESKTOP_DATA_DIR / "runtime" / "tasks"))
 # Input uploads are erased as soon as processing finishes. Download outputs are
 # available only briefly and are removed after download or this time limit.
 # A teacher needs enough time to download and review the scoring workbook

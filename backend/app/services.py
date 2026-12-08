@@ -1298,18 +1298,26 @@ def pdf_report_font_archive():
     """Return the font archive used to place Khmer and Latin data on PDF cards."""
     import fitz
 
-    font_root = Path("/usr/share/fonts/truetype")
-    if not font_root.is_dir():
-        font_root = Path("/System/Library/Fonts/Supplemental")
-    khmer_fonts = list(font_root.rglob("KhmerOSbattambang.ttf"))
-    latin_fonts = list(font_root.rglob("NotoSerif-Regular.ttf"))
-    latin_bold_fonts = list(font_root.rglob("NotoSerif-Bold.ttf"))
-    if not khmer_fonts:
-        khmer_fonts = list(font_root.rglob("Khmer Sangam MN.ttf"))
-    if not latin_fonts:
-        latin_fonts = list(font_root.rglob("Times New Roman.ttf"))
-    if not latin_bold_fonts:
-        latin_bold_fonts = list(font_root.rglob("Times New Roman Bold.ttf"))
+    font_roots = [Path("/usr/share/fonts/truetype"), Path("/System/Library/Fonts/Supplemental")]
+    windows_fonts = os.environ.get("WINDIR")
+    if windows_fonts:
+        font_roots.append(Path(windows_fonts) / "Fonts")
+    font_roots.append(Path(settings.BASE_DIR) / "assets" / "fonts")
+    font_roots = [root for root in font_roots if root.is_dir()]
+
+    def find_fonts(*names: str) -> list[Path]:
+        for name in names:
+            matches = [candidate for root in font_roots for candidate in root.rglob(name)]
+            if matches:
+                return matches
+        return []
+
+    khmer_fonts = find_fonts(
+        "KhmerOSbattambang.ttf", "Khmer Sangam MN.ttf", "Khmer UI.ttf",
+        "NotoSansKhmer-Regular.ttf",
+    )
+    latin_fonts = find_fonts("NotoSerif-Regular.ttf", "Times New Roman.ttf", "Times.ttf")
+    latin_bold_fonts = find_fonts("NotoSerif-Bold.ttf", "Times New Roman Bold.ttf", "Times Bold.ttf")
     if not khmer_fonts or not latin_fonts or not latin_bold_fonts:
         raise ProcessingError("The PDF report-card fonts are missing from the server.")
     khmer_path = khmer_fonts[0]
