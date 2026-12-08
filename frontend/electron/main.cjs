@@ -10,6 +10,7 @@ let localServer
 let windowRef
 let backendPort
 let quitting = false
+let updatePromptOpen = false
 
 const singleInstance = app.requestSingleInstanceLock()
 if (!singleInstance) app.quit()
@@ -191,9 +192,63 @@ async function createWindow() {
   await windowRef.loadURL(`http://127.0.0.1:${webPort}/`)
 }
 
+function setupWindowsAutoUpdater() {
+  if (!app.isPackaged || process.platform !== 'win32') return
+
+  const { autoUpdater } = require('electron-updater')
+  autoUpdater.autoDownload = false
+  autoUpdater.autoInstallOnAppQuit = true
+  // Releases are public, so do not forward any headers across GitHub/CDN redirects.
+  autoUpdater.crossOriginHeaders = () => []
+
+  const logPath = path.join(app.getPath('userData'), 'desktop-updates.log')
+  const log = (message) => fs.appendFile(logPath, `${new Date().toISOString()} ${message}\n`, () => {})
+
+  autoUpdater.on('error', (error) => log(`Update check failed: ${error.message}`))
+  autoUpdater.on('update-available', async (info) => {
+    if (updatePromptOpen || !windowRef || windowRef.isDestroyed()) return
+    updatePromptOpen = true
+    try {
+      const choice = await dialog.showMessageBox(windowRef, {
+        type: 'info',
+        title: 'មានកំណែថ្មី',
+        message: `មាន MLCIS Gradebook កំណែ ${info.version}។`,
+        detail: 'តើអ្នកចង់ទាញយកកំណែថ្មីឥឡូវនេះទេ? កម្មវិធីនឹងនៅតែអាចប្រើបានពេលកំពុងទាញយក។',
+        buttons: ['ទាញយក', 'ពេលក្រោយ'],
+        defaultId: 0,
+        cancelId: 1,
+      })
+      if (choice.response === 0) await autoUpdater.downloadUpdate()
+    } catch (error) {
+      log(`Could not start update download: ${error instanceof Error ? error.message : String(error)}`)
+    } finally {
+      updatePromptOpen = false
+    }
+  })
+
+  autoUpdater.on('update-downloaded', async (info) => {
+    if (!windowRef || windowRef.isDestroyed()) return
+    const choice = await dialog.showMessageBox(windowRef, {
+      type: 'info',
+      title: 'កំណែថ្មីរួចរាល់',
+      message: `បានទាញយក MLCIS Gradebook កំណែ ${info.version} រួចហើយ។`,
+      detail: 'ចុច Restart now ដើម្បីបិទ បញ្ចូលកំណែថ្មី ហើយបើកកម្មវិធីឡើងវិញ។ អ្នកក៏អាចបិទកម្មវិធីពេលក្រោយបានដែរ។',
+      buttons: ['Restart now', 'ពេលក្រោយ'],
+      defaultId: 0,
+      cancelId: 1,
+    })
+    if (choice.response === 0) autoUpdater.quitAndInstall()
+  })
+
+  setTimeout(() => {
+    autoUpdater.checkForUpdates().catch((error) => log(`Update check failed: ${error.message}`))
+  }, 5000)
+}
+
 app.whenReady().then(async () => {
   try {
     await createWindow()
+    setupWindowsAutoUpdater()
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error)
     dialog.showErrorBox('MLCIS Gradebook could not start', message)

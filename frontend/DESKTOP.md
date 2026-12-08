@@ -48,6 +48,19 @@ To build it in GitHub instead, push the project and run **Build Windows desktop
 installer** from the repository's Actions page; the `.exe` will be available as
 the `mlcis-gradebook-windows` workflow artifact.
 
+## Publish and receive Windows updates
+
+Windows apps check the public GitHub Releases page when they start. When a new
+release is found, the app asks whether to download it, then asks whether to
+restart and install it. To publish a release, update `frontend/package.json`
+to a new version (for example `1.0.2`), commit and push it, then push the
+matching tag (`v1.0.2`). The **Release Windows desktop app** workflow builds
+the installer and publishes the release assets and update metadata. The first
+auto-update-enabled release is `1.0.1`; users on `1.0.0` must install that
+version manually once before later updates can install from inside the app.
+
+The macOS build does not auto-update because the app is not Apple-signed yet.
+
 The app uses locally installed fonts and office conversion tools when a report
 workflow needs them. The Mac build can use macOS Khmer fonts; Windows builds
 need a Khmer font such as Khmer UI installed. Legacy Early Years `.xls`

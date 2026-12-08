@@ -1,7 +1,7 @@
 {
   "name": "frontend",
   "private": true,
-  "version": "1.0.0",
+  "version": "1.0.1",
   "type": "module",
   "main": "electron/main.cjs",
   "scripts": {
@@ -10,10 +10,12 @@
     "desktop:build": "tsc -b && vite build --mode electron",
     "desktop:dev": "npm run desktop:build && electron .",
     "desktop:package": "npm run desktop:build && electron-builder",
+    "desktop:release": "npm run desktop:build && electron-builder --publish always",
     "lint": "oxlint",
     "preview": "vite preview"
   },
   "dependencies": {
+    "electron-updater": "^6.8.11",
     "react": "^19.2.8",
     "react-dom": "^19.2.8"
   },
@@ -44,6 +46,15 @@
       {
         "from": "../backend/dist/mlcis-backend",
         "to": "backend"
+      }
+    ],
+    "publish": [
+      {
+        "provider": "github",
+        "owner": "Power200319",
+        "repo": "mlc-sys",
+        "releaseType": "release",
+        "publishAutoUpdate": true
       }
     ],
     "mac": {
