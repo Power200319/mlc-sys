@@ -1459,11 +1459,20 @@ def generate_teacher_comment_pdfs(
         for student_index, student in enumerate(students):
             document = fitz.open(template_path)
             first_page = document[0]
+            grade_box = (527.9, 114.09, 575, 133.09) if grade <= 3 else (532, 114, 575, 133)
             header_values = (
                 ("Ref. No", student.number or student_index + 1, (118, 95, 190, 112)),
                 ("Student Name", student.english_name, (158, 114, 440, 133)),
-                ("Grade", student.card_fields.get("GRADE_LABEL", str(grade)), (532, 114, 575, 133)),
+                ("Grade", student.card_fields.get("GRADE_LABEL", str(grade)), grade_box),
             )
+            if grade <= 3:
+                # The G1-G3 comment PDF has a sample "1" printed in the
+                # Grade field. Cover that static digit before writing the
+                # current grade/section from the scoring workbook.
+                first_page.draw_rect(
+                    fitz.Rect(527, 116.5, 536, 129.5),
+                    color=None, fill=(1, 1, 1), overlay=True,
+                )
             for label, value, box in header_values:
                 first_page.insert_textbox(
                     fitz.Rect(*box), str(value), fontname="Times-Roman",
@@ -1518,7 +1527,7 @@ def generate_teacher_comment_pdfs(
                     )
 
             student_name = safe_filename(student.english_name)
-            document.save(output_dir / f"{student_index + 1:02d}-{student_name}-Teacher Comment.pdf", garbage=3, deflate=True)
+            document.save(output_dir / f"{student_index + 1:02d}-{student_name}-Teacher Comment.pdf", garbage=1, deflate=True)
             document.close()
             release_memory()
     finally:
@@ -1543,7 +1552,7 @@ def append_teacher_comments_to_report_cards(
             merged_path = reports_dir / f"{stem}.combined.pdf"
             with fitz.open(report_path) as report, fitz.open(comment_path) as comments:
                 report.insert_pdf(comments)
-                report.save(merged_path, garbage=3, deflate=True)
+                report.save(merged_path, garbage=1, deflate=True)
             merged_path.replace(report_path)
             release_memory()
     finally:
@@ -1749,6 +1758,7 @@ def generate_pdf_report_cards(
             return (x0, top + max(1.0, (bottom - top - height) / 2), x1, top + max(1.0, (bottom - top - height) / 2) + height)
 
         for index in range(student_count):
+            card_started = time.perf_counter()
             values = report_values(index, uploads, academic_year, grade)
             output = reports_dir / f"{index + 1:02d}-{safe_filename(values.get('STUDENT_NAME', 'student'))}.pdf"
             document = fitz.open(template_path)
@@ -1810,20 +1820,40 @@ def generate_pdf_report_cards(
             for bounds, field in zip(attendance_bounds, attendance_fields):
                 draw_value(page, values.get(field), data_box(bounds, attendance_x[0], attendance_x[1], font_size=9), align="center", size=9)
 
-            document.save(output, garbage=3, deflate=True)
+            document.save(output, garbage=1, deflate=True)
             document.close()
             del values
             release_memory()
+            print(
+                f"[report-card-timing] phase=student-card student={index + 1}/{student_count} "
+                f"seconds={time.perf_counter() - card_started:.2f}",
+                flush=True,
+            )
 
         if teacher_comment_template:
             comment_dir = reports_dir / "teacher-comments"
             comment_dir.mkdir(parents=True, exist_ok=True)
             students = uploads[0].students
+            comment_started = time.perf_counter()
             generate_teacher_comment_pdfs(teacher_comment_template, comment_dir, students, grade)
+            print(
+                f"[report-card-timing] phase=teacher-comments seconds={time.perf_counter() - comment_started:.2f}",
+                flush=True,
+            )
+            merge_started = time.perf_counter()
             append_teacher_comments_to_report_cards(reports_dir, comment_dir, students)
+            print(
+                f"[report-card-timing] phase=append-comments seconds={time.perf_counter() - merge_started:.2f}",
+                flush=True,
+            )
         uploads.clear()
+        archive_started = time.perf_counter()
         archive_base = job_dir / Path(reports_filename(grade, class_label)).stem
         archive = Path(shutil.make_archive(str(archive_base), "zip", reports_dir))
+        print(
+            f"[report-card-timing] phase=zip seconds={time.perf_counter() - archive_started:.2f}",
+            flush=True,
+        )
         return archive, student_count, "PDF", None
 
     left_keys = [subject.key for subject in config.subjects if subject.key in report_subject_groups(config)[0]]
@@ -1835,6 +1865,7 @@ def generate_pdf_report_cards(
         raise ProcessingError("The G1-G3 PDF template does not match the configured subject list.")
 
     for index in range(student_count):
+        card_started = time.perf_counter()
         values = report_values(index, uploads, academic_year, grade)
         output = reports_dir / f"{index + 1:02d}-{safe_filename(values.get('STUDENT_NAME', 'student'))}.pdf"
         document = fitz.open(template_path)
@@ -1876,7 +1907,7 @@ def generate_pdf_report_cards(
             ):
                 draw_value(
                     page, values.get(field_name), row_box(baseline, height, x0, x1),
-                    align="center", bold=True, color=(1, 1, 1), y_shift=3,
+                    align="center", bold=True, color=(1, 1, 1),
                 )
 
         summary_rows = (
@@ -1902,20 +1933,40 @@ def generate_pdf_report_cards(
         for baseline, height, field_name in attendance_rows:
             draw_value(page, values.get(field_name), row_box(baseline, height, 218, 281), align="center", size=9.5)
 
-        document.save(output, garbage=3, deflate=True)
+        document.save(output, garbage=1, deflate=True)
         document.close()
         del values
         release_memory()
+        print(
+            f"[report-card-timing] phase=student-card student={index + 1}/{student_count} "
+            f"seconds={time.perf_counter() - card_started:.2f}",
+            flush=True,
+        )
 
     if teacher_comment_template:
         comment_dir = reports_dir / "teacher-comments"
         comment_dir.mkdir(parents=True, exist_ok=True)
         students = uploads[0].students
+        comment_started = time.perf_counter()
         generate_teacher_comment_pdfs(teacher_comment_template, comment_dir, students, grade)
+        print(
+            f"[report-card-timing] phase=teacher-comments seconds={time.perf_counter() - comment_started:.2f}",
+            flush=True,
+        )
+        merge_started = time.perf_counter()
         append_teacher_comments_to_report_cards(reports_dir, comment_dir, students)
+        print(
+            f"[report-card-timing] phase=append-comments seconds={time.perf_counter() - merge_started:.2f}",
+            flush=True,
+        )
     uploads.clear()
+    archive_started = time.perf_counter()
     archive_base = job_dir / Path(reports_filename(grade, class_label)).stem
     archive = Path(shutil.make_archive(str(archive_base), "zip", reports_dir))
+    print(
+        f"[report-card-timing] phase=zip seconds={time.perf_counter() - archive_started:.2f}",
+        flush=True,
+    )
     return archive, student_count, "PDF", None
 
 
