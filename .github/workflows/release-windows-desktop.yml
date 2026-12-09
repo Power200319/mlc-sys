@@ -63,7 +63,16 @@ jobs:
         run: |
           $Files = Get-ChildItem frontend/release -File | ForEach-Object { $_.FullName }
           if (-not $Files) { throw "No installer files were produced in frontend/release" }
+
+          $PackageVersion = (Get-Content frontend/package.json | ConvertFrom-Json).version
+          $null = gh release view $env:RELEASE_TAG 2>$null
+          if ($LASTEXITCODE -ne 0) {
+            gh release create $env:RELEASE_TAG --title "MLCIS Gradebook $PackageVersion" --notes "Windows desktop release $PackageVersion." --verify-tag
+            if ($LASTEXITCODE -ne 0) { throw "Could not create GitHub Release $env:RELEASE_TAG" }
+          }
+
           gh release upload $env:RELEASE_TAG $Files --clobber
+          if ($LASTEXITCODE -ne 0) { throw "Could not attach Windows installer files to $env:RELEASE_TAG" }
 
           $Headers = @{
             Authorization = "Bearer $env:GH_TOKEN"
