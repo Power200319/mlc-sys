@@ -1,0 +1,42 @@
+name: Repair Windows 1.0.1 updater asset
+
+on:
+  push:
+    tags:
+      - 'fix-v1.0.1-updater-asset'
+
+permissions:
+  contents: write
+
+jobs:
+  repair-update-asset:
+    runs-on: windows-latest
+    steps:
+      - name: Download the existing 1.0.1 installer
+        shell: pwsh
+        run: |
+          $Installer = Join-Path $env:RUNNER_TEMP "MLCIS-Gradebook-Setup-1.0.1.exe"
+          curl.exe --fail --location --retry 3 --output $Installer "https://github.com/Power200319/mlc-sys/releases/download/v1.0.1/MLCIS.Gradebook.Setup.1.0.1.exe"
+          if ($LASTEXITCODE -ne 0 -or -not (Test-Path $Installer)) {
+            throw "Could not download the existing Windows installer for v1.0.1"
+          }
+          "INSTALLER_PATH=$Installer" | Out-File -FilePath $env:GITHUB_ENV -Append
+
+      - name: Attach the updater-compatible installer name
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh release upload v1.0.1 $env:INSTALLER_PATH --clobber
+          if ($LASTEXITCODE -ne 0) { throw "Could not attach the v1.0.1 updater asset" }
+
+          $Headers = @{
+            Authorization = "Bearer $env:GH_TOKEN"
+            Accept = "application/vnd.github+json"
+            "X-GitHub-Api-Version" = "2022-11-28"
+          }
+          $Release = Invoke-RestMethod -Headers $Headers -Uri "https://api.github.com/repos/Power200319/mlc-sys/releases/tags/v1.0.1"
+          $Names = @($Release.assets | ForEach-Object { $_.name })
+          if (-not ($Names -contains "MLCIS-Gradebook-Setup-1.0.1.exe")) {
+            throw "The updater-compatible v1.0.1 installer name is still missing"
+          }
