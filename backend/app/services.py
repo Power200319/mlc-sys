@@ -1316,11 +1316,13 @@ def pdf_report_font_archive():
         return []
 
     khmer_fonts = find_fonts(
-        "KhmerOSbattambang.ttf", "Khmer Sangam MN.ttf", "Khmer UI.ttf",
+        "KhmerOSbattambang.ttf", "Khmer Sangam MN.ttf", "Khmer UI.ttf", "KhmerUI.ttf",
         "NotoSansKhmer-Regular.ttf",
     )
     latin_fonts = find_fonts("NotoSerif-Regular.ttf", "Times New Roman.ttf", "Times.ttf")
-    latin_bold_fonts = find_fonts("NotoSerif-Bold.ttf", "Times New Roman Bold.ttf", "Times Bold.ttf")
+    latin_bold_fonts = find_fonts(
+        "NotoSerif-Bold.ttf", "Times New Roman Bold.ttf", "Times Bold.ttf", "Timesbd.ttf",
+    )
     if not khmer_fonts or not latin_fonts or not latin_bold_fonts:
         raise ProcessingError("The PDF report-card fonts are missing from the server.")
     khmer_path = khmer_fonts[0]
