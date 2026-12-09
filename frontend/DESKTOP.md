@@ -57,7 +57,8 @@ to a new version (for example `1.0.2`), commit and push it, then push the
 matching tag (`v1.0.2`). The **Release Windows desktop app** workflow builds
 the installer and publishes the release assets and update metadata. The first
 auto-update-enabled release is `1.0.1`; users on `1.0.0` must install that
-version manually once before later updates can install from inside the app.
+version manually once. Later versions such as `1.0.2` can be installed from
+inside the app after it detects a release.
 
 The macOS build does not auto-update because the app is not Apple-signed yet.
 

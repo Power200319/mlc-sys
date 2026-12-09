@@ -47,6 +47,9 @@ jobs:
       - name: Build Windows backend sidecar
         run: python backend/build_desktop.py
 
+      - name: Smoke-test bundled backend APIs
+        run: python backend/smoke_desktop_backend.py backend/dist/mlcis-backend/mlcis-backend.exe
+
       - name: Install frontend dependencies
         working-directory: frontend
         run: npm ci

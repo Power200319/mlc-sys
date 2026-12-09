@@ -24,7 +24,8 @@ def main() -> int:
     ]
     for directory in data_directories:
         source = BACKEND_DIR / directory
-        command.extend(("--add-data", f"{source}{separator}backend/{directory}"))
+        # Frozen Django paths resolve data from the bundle root.
+        command.extend(("--add-data", f"{source}{separator}{directory}"))
     for package in (
         "corsheaders", "whitenoise", "openpyxl", "fitz", "docx",
         "waitress", "xlrd", "dj_database_url", "pymupdf",
