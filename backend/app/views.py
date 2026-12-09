@@ -7,6 +7,7 @@ import os
 
 from .grade_config import get_available_grades, get_grade_label, load_grade_config
 from .early_years import consume_early_years_output, early_years_profiles, process_early_years as process_early_years_workbook
+from .early_years_reports import consume_early_years_reports, generate_early_years_report_cards
 from .services import (
     ProcessingError,
     consume_output,
@@ -169,6 +170,39 @@ def download_early_years(request, job_id):
     except ProcessingError as error:
         return JsonResponse({"error": str(error)}, status=404)
     response = HttpResponse(content, content_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
+    response["Content-Disposition"] = f'attachment; filename="{filename}"'
+    response["Content-Length"] = str(len(content))
+    response["Cache-Control"] = "no-store"
+    return response
+
+
+@csrf_exempt
+@require_POST
+def generate_early_years_reports(request):
+    try:
+        result = generate_early_years_report_cards(
+            request.FILES.get("scoring_workbook"),
+            request.POST.get("grade", ""),
+            request.POST.get("academic_year", ""),
+        )
+        return JsonResponse(result, status=201)
+    except ProcessingError as error:
+        return JsonResponse({"error": str(error)}, status=400)
+    except Exception as error:
+        logger.exception("Early Years report-card generation failed")
+        message = "Early Years report-card generation failed unexpectedly. Check the backend terminal log."
+        if settings.DEBUG:
+            message = f"Early Years report-card generation failed: {type(error).__name__}: {error}"
+        return JsonResponse({"error": message}, status=500)
+
+
+@require_GET
+def download_early_years_reports(request, job_id):
+    try:
+        content, filename = consume_early_years_reports(job_id)
+    except ProcessingError as error:
+        return JsonResponse({"error": str(error)}, status=404)
+    response = HttpResponse(content, content_type="application/zip")
     response["Content-Disposition"] = f'attachment; filename="{filename}"'
     response["Content-Length"] = str(len(content))
     response["Cache-Control"] = "no-store"

@@ -9,6 +9,7 @@ type EarlyYearsResult = {
   grade: string; term: string; student_count: number; fields_transferred: number; subjects: string[]; warnings: string[]
   output: { available: boolean; filename: string; download: string }
 }
+type ReportResult = { grade: string; term: string; student_count: number; note: string; output: { filename: string; download: string } }
 
 export const EarlyYearsApp = ({ onSwitch }: { onSwitch: () => void }) => {
   const [profiles, setProfiles] = useState<Profile[]>([])
@@ -18,6 +19,11 @@ export const EarlyYearsApp = ({ onSwitch }: { onSwitch: () => void }) => {
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const [result, setResult] = useState<EarlyYearsResult | null>(null)
+  const [scoreFile, setScoreFile] = useState<File | null>(null)
+  const [academicYear, setAcademicYear] = useState('2026-2027')
+  const [reportBusy, setReportBusy] = useState(false)
+  const [reportError, setReportError] = useState('')
+  const [reportResult, setReportResult] = useState<ReportResult | null>(null)
   const apiBase = import.meta.env.VITE_API_BASE_URL || ''
 
   useEffect(() => {
@@ -58,6 +64,23 @@ export const EarlyYearsApp = ({ onSwitch }: { onSwitch: () => void }) => {
     } finally { setBusy(false) }
   }
 
+  const generateReports = async () => {
+    if (!scoreFile) { setReportError('ជ្រើសរើស Score System workbook ជាមុនសិន។'); return }
+    setReportBusy(true); setReportError(''); setReportResult(null)
+    const data = new FormData()
+    data.append('scoring_workbook', scoreFile)
+    data.append('grade', grade)
+    data.append('academic_year', academicYear)
+    try {
+      const response = await fetch(`${apiBase}/api/early-years/reports/`, { method: 'POST', body: data })
+      const payload = await response.json()
+      if (!response.ok) throw new Error(payload.error || 'បង្កើត Report Card មិនបានទេ។')
+      setReportResult(payload as ReportResult)
+    } catch (reason) {
+      setReportError(reason instanceof Error ? reason.message : 'បង្កើត Report Card មិនបានទេ។')
+    } finally { setReportBusy(false) }
+  }
+
   const selected = profiles.find(item => item.value === grade)
   return <div className="app early-years-app">
     <Header><Button variant="secondary" size="sm" onClick={onSwitch}>G1–G9 Gradebook</Button></Header>
@@ -73,6 +96,18 @@ export const EarlyYearsApp = ({ onSwitch }: { onSwitch: () => void }) => {
       {error && <Alert type="error" message={error}/>} 
       <Button onClick={submit} disabled={!files.length || busy} className="ey-action">{busy ? 'Converting and importing…' : `Create ${term.replace('T', 'Term ')} Score System`}</Button>
       {result && <div className="ey-result"><h3>Import complete</h3><p>{result.student_count} students · {result.fields_transferred} verified outcome values transferred</p><a className="ey-download" href={`${apiBase}${result.output.download}`}>Download {result.output.filename}</a><h4>Notes</h4><ul>{result.warnings.map((note, index) => <li key={index}>{note}</li>)}</ul></div>}
+      <div className="ey-report-flow">
+        <div className="ey-heading"><span>ជំហានបន្ទាប់</span><h2>បង្កើត Report Card ពី Score System</h2><p>បន្ទាប់ពីបានបញ្ចូលពិន្ទុក្នុង Score System និង Save ក្នុង Excel រួច សូម upload file នេះដើម្បីបង្កើតកាត។</p></div>
+        <div className="ey-controls">
+          <label>Grade<select value={grade} disabled={reportBusy || busy} onChange={event => { setGrade(event.target.value); setReportResult(null) }}>{profiles.length ? profiles.map(item => <option key={item.value} value={item.value}>{item.value}</option>) : <option>K1</option>}</select></label>
+          <label>Academic Year<input value={academicYear} disabled={reportBusy} onChange={event => setAcademicYear(event.target.value)} /></label>
+        </div>
+        <label className="ey-upload"><input type="file" accept=".xlsx,.xlsm,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,application/vnd.ms-excel.sheet.macroEnabled.12" disabled={reportBusy} onChange={event => { const file = event.target.files?.[0] || null; setScoreFile(file); setReportResult(null); setReportError(''); event.target.value = '' }} /><strong>ជ្រើសរើស Score System (.xlsx / .xlsm)</strong><small>{scoreFile ? `បានជ្រើស៖ ${scoreFile.name}` : 'ជ្រើសរើស workbook ដែលបានបញ្ចូលពិន្ទុ និង Save រួច'}</small></label>
+        <p className="ey-report-note">ពិន្ទុ មធ្យមភាគ និងវត្តមានអានពីតម្លៃដែលបាន Save ក្នុង Score System; workbook មិនត្រូវបាន Recalculate ឬកែប្រែទេ។ Letter Grade តាមពិន្ទុនីមួយៗត្រូវបាន map តាម grading scale លើកាត។ បើលទ្ធផលរូបមន្តទទេ សូមបើកក្នុង Excel, Recalculate និង Save ជាមុន។ Template កាតបច្ចុប្បន្នគាំទ្រ Term 1។</p>
+        {reportError && <Alert type="error" message={reportError} />}
+        <Button onClick={generateReports} disabled={!scoreFile || reportBusy} className="ey-action">{reportBusy ? 'កំពុងបង្កើត Report Card…' : 'បង្កើត Report Card ពី Score System'}</Button>
+        {reportResult && <div className="ey-result"><h3>បង្កើតកាតបានរួចរាល់</h3><p>{reportResult.grade} · {reportResult.student_count} នាក់ · Term 1</p><a className="ey-download" href={`${apiBase}${reportResult.output.download}`}>Download {reportResult.output.filename}</a><p>{reportResult.note}</p></div>}
+      </div>
     </section></main>
     <Footer />
   </div>

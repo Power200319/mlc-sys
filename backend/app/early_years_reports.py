@@ -1,0 +1,474 @@
+"""Create K1--K3 Term 1 report cards from saved Score System values.
+
+The supplied PDFs are used as the artwork. Existing example scores are removed
+with transparent PDF redactions so the original rules, watermark, signatures,
+and logos stay intact. Score System workbooks are opened data-only: formulas are
+never recalculated or changed by this report-card flow.
+"""
+
+from __future__ import annotations
+
+import re
+import shutil
+import uuid
+import zipfile
+from pathlib import Path
+
+from django.conf import settings
+from openpyxl import load_workbook
+
+from .early_years import PROFILES, target_term_sheet_name, normalize
+from .services import ProcessingError, safe_filename, pdf_report_font_archive
+
+
+# Main data columns in the approved Term 1 Score System templates. Outcome
+# scores and all available summary values are read directly from saved cells.
+SCORE_LAYOUTS = {
+    "K1": {
+        "personal": ("G", "H", "I", "J", "K"),
+        "English": ("L", "M", "N", "O", "P", "Q", "R", "S", "T", "U", "V", "W"),
+        "Khmer": ("Y", "Z", "AA", "AB", "AC"),
+        "Child Development": ("AE", "AF", "AG", "AH", "AI"),
+        "Class Behavior": ("AK", "AL", "AM"),
+        "attendance": ("AO", "AP", "AQ", "AR", "AS"),
+        "averages": {"English": "X", "Khmer": "AD", "Child Development": "AJ", "Class Behavior": "AN"},
+        "summary": ("AT", "AU"),
+    },
+    "K2": {
+        "personal": ("G", "H", "I", "J", "K"),
+        "English": ("L", "M", "N", "O", "P", "Q", "R"),
+        "Mathematics": ("T", "U", "V", "W", "X", "Y", "Z"),
+        "Science": ("AB", "AC", "AD", "AE", "AF", "AG"),
+        "Khmer": ("AI", "AJ", "AK", "AL", "AM"),
+        "Child Development": ("AP", "AQ", "AR", "AS", "AT"),
+        "Class Behavior": ("AV", "AW", "AX"),
+        "attendance": ("AZ", "BA", "BB", "BC", "BD"),
+        "averages": {"English": "S", "Mathematics": "AA", "Science": "AH", "Khmer": "AO", "Child Development": "AU", "Class Behavior": "AY"},
+        "summary": ("BE", "BF"),
+    },
+    "K3": {
+        "personal": ("G", "H", "I", "J", "K"),
+        "English": ("L", "M", "N", "O", "P", "Q", "R", "S", "T", "U"),
+        "Mathematics": ("W", "X", "Y", "Z", "AA", "AB", "AC"),
+        "Science": ("AE", "AF", "AG", "AH"),
+        "Khmer": ("AJ", "AK", "AL", "AM", "AN", "AO"),
+        "Child Development": ("AT", "AU", "AV", "AW", "AX"),
+        "Class Behavior": ("AZ", "BA", "BB"),
+        "attendance": ("BD", "BE", "BF", "BG", "BH"),
+        "averages": {"English": "V", "Mathematics": "AD", "Science": "AI", "Khmer": "AS", "Child Development": "AY", "Class Behavior": "BC"},
+        "summary": ("BI", "BJ"),
+    },
+}
+
+SUBJECT_ALIASES = {
+    "English": ("english",),
+    "Mathematics": ("mathematics",),
+    "Science": ("science",),
+    "Khmer": ("khmer",),
+    "Child Development": ("child development",),
+    "Class Behavior": ("class behavior",),
+    "Personal Care": ("personal care",),
+}
+PDF_REGIONS = {
+    "K1": {
+        "English": (0, (200, 245), (250, 290), (260, 738)),
+        "Khmer": (0, (480, 520), (530, 570), (260, 386)),
+        "Personal Care": (0, None, (510, 545), (475, 650)),
+        "Child Development": (1, (200, 245), (245, 290), (78, 207)),
+        "Class Behavior": (1, (470, 505), (520, 560), (78, 155)),
+    },
+    "K2": {
+        "English": (0, (200, 245), (245, 285), (298, 720)),
+        "Mathematics": (0, (470, 505), (520, 560), (289, 492)),
+        "Personal Care": (0, None, (500, 535), (590, 735)),
+        "Science": (1, (200, 245), (250, 290), (64, 260)),
+        "Khmer": (1, (470, 510), (515, 555), (65, 225)),
+        "Child Development": (1, (470, 510), (520, 560), (304, 446)),
+        "Class Behavior": (1, (200, 245), (245, 285), (357, 455)),
+    },
+    "K3": {
+        "English": (0, (215, 260), (260, 300), (278, 735)),
+        "Mathematics": (0, (470, 520), (520, 565), (278, 517)),
+        "Science": (0, (475, 525), (525, 570), (610, 738)),
+        "Khmer": (1, (465, 515), (515, 560), (68, 223)),
+        "Child Development": (1, (195, 245), (240, 290), (70, 208)),
+        "Class Behavior": (1, (195, 245), (240, 285), (315, 400)),
+        "Personal Care": (1, None, (510, 555), (315, 450)),
+    },
+}
+GRADE_SCALE = ((9, "A"), (8, "B"), (7, "C"), (6, "D"), (5, "E"), (0, "F"))
+
+
+def _excel_value(sheet, row: int, column: str):
+    return sheet[f"{column}{row}"].value
+
+
+def _grade_letter(value):
+    """Format numeric outcome scores using the scale printed on the K cards."""
+    if value in (None, ""):
+        return ""
+    try:
+        score = float(value)
+    except (TypeError, ValueError):
+        return ""
+    for minimum, letter in GRADE_SCALE:
+        if score >= minimum:
+            return letter
+    return "F"
+
+
+def _score_students(workbook_path: Path, grade: str) -> tuple[list[dict], object, dict]:
+    if workbook_path.suffix.lower() not in {".xlsx", ".xlsm"}:
+        raise ProcessingError("Upload the saved K Score System workbook (.xlsx or .xlsm).")
+    try:
+        workbook = load_workbook(workbook_path, data_only=True, read_only=True, keep_vba=workbook_path.suffix.lower() == ".xlsm")
+    except Exception as error:
+        raise ProcessingError(f"Could not read the K Score System workbook: {error}") from error
+    try:
+        try:
+            sheet_name = target_term_sheet_name(workbook, "T1")
+        except ProcessingError as error:
+            raise ProcessingError("The uploaded Score System has no Term 1 Score sheet.") from error
+        sheet = workbook[sheet_name]
+        columns = {}
+        for col in range(1, sheet.max_column + 1):
+            for row in (9, 10, 11):
+                label = normalize(sheet.cell(row, col).value)
+                if label in {"fullname", "fullnameinenglish"}:
+                    columns["name"] = col
+                elif label in {"fullnameinkhmer", "khmername"}:
+                    columns["khmer_name"] = col
+                elif label in {"id", "studentid"}:
+                    columns["id"] = col
+                elif label in {"sex", "gender"}:
+                    columns["sex"] = col
+                elif label == "group":
+                    columns["group"] = col
+                elif label in {"n", "no", "number"}:
+                    columns["ref"] = col
+        if not {"name", "id"}.issubset(columns):
+            raise ProcessingError("Could not locate student name and ID columns in the uploaded Score System.")
+        class_label = ""
+        for row in range(1, min(9, sheet.max_row) + 1):
+            for column in range(1, min(12, sheet.max_column) + 1):
+                candidate = str(sheet.cell(row, column).value or "").strip()
+                if re.fullmatch(rf"{grade}\s*[-–]\s*[A-Z0-9]+", candidate, re.IGNORECASE):
+                    class_label = candidate.replace(" ", "")
+                    break
+            if class_label:
+                break
+        students = []
+        for row in range(13, sheet.max_row + 1):
+            name = sheet.cell(row, columns["name"]).value
+            if not str(name or "").strip():
+                continue
+            student = {
+                "row": row,
+                "name": str(name).strip(),
+                "khmer_name": sheet.cell(row, columns["khmer_name"]).value if "khmer_name" in columns else "",
+                "id": sheet.cell(row, columns["id"]).value,
+                "sex": sheet.cell(row, columns["sex"]).value if "sex" in columns else "",
+                "group": sheet.cell(row, columns["group"]).value if "group" in columns else "",
+                "grade_label": class_label or grade,
+                "ref": sheet.cell(row, columns["ref"]).value if "ref" in columns else len(students) + 1,
+                "outcomes": {}, "averages": {}, "attendance": [], "summary": [],
+            }
+            sex_key = str(student["sex"] or "").strip().casefold()
+            if sex_key in {"ប", "ប្រុស", "male", "m"}:
+                student["sex"] = "M"
+            elif sex_key in {"ស", "ស្រី", "female", "f"}:
+                student["sex"] = "F"
+            for subject, score_columns in SCORE_LAYOUTS[grade].items():
+                if subject in {"personal", "attendance", "averages", "summary"}:
+                    continue
+                student["outcomes"][subject] = [_excel_value(sheet, row, col) for col in score_columns]
+            student["personal"] = [_excel_value(sheet, row, col) for col in SCORE_LAYOUTS[grade]["personal"]]
+            student["averages"] = {
+                subject: _excel_value(sheet, row, col)
+                for subject, col in SCORE_LAYOUTS[grade]["averages"].items()
+            }
+            student["attendance"] = [_excel_value(sheet, row, col) for col in SCORE_LAYOUTS[grade]["attendance"]]
+            student["summary"] = [_excel_value(sheet, row, col) for col in SCORE_LAYOUTS[grade]["summary"]]
+            students.append(student)
+        if not students:
+            raise ProcessingError("No students were found in the Term 1 Score System.")
+        # Excel formula caches must be present because the report flow reads
+        # only saved values and intentionally does not recalculate formulas.
+        summary_col = SCORE_LAYOUTS[grade]["summary"][0]
+        if all(student["summary"][0] in (None, "") for student in students):
+            raise ProcessingError("The Score System has no saved summary results. Open it in Excel, recalculate and save, then upload it again.")
+        return students, workbook, sheet
+    except Exception:
+        workbook.close()
+        raise
+
+
+def _pdf_layout(template_path: Path, grade: str):
+    import fitz
+
+    doc = fitz.open(template_path)
+    placements = {}
+    sections = {subject: True for subject in PDF_REGIONS[grade]}
+    for subject, (page_no, score_x, letter_x, y_range) in PDF_REGIONS[grade].items():
+        page = doc[page_no]
+        words = page.get_text("words")
+        in_y = lambda w: y_range[0] <= w[1] <= y_range[1]
+        scores = []
+        letters = []
+        for word in words:
+            token = word[4].strip()
+            if score_x and in_y(word) and score_x[0] <= word[0] <= score_x[1] and re.fullmatch(r"\d+\.\d+", token):
+                scores.append({"page": page_no, "rect": fitz.Rect(word[:4])})
+            if in_y(word) and letter_x[0] <= word[0] <= letter_x[1] and token.upper() in {"A", "B", "C", "D", "E", "F", "I"}:
+                letters.append({"page": page_no, "rect": fitz.Rect(word[:4]), "value": token.upper()})
+        scores.sort(key=lambda p: (p["rect"].y0, p["rect"].x0))
+        letters.sort(key=lambda p: (p["rect"].y0, p["rect"].x0))
+        average = None
+        average_letter = None
+        if score_x:
+            overall_blocks = [fitz.Rect(b[:4]) for b in page.get_text("blocks") if "overall grade" in b[4].lower()]
+            for block in overall_blocks:
+                if not (y_range[1] - 3 <= block.y0 <= y_range[1] + 28):
+                    continue
+                in_left_lane = score_x[0] < page.rect.width / 2
+                values = [
+                    w for w in words
+                    if block.y0 - 16 <= w[1] <= block.y1 + 2
+                    and ((w[0] < page.rect.width / 2) == in_left_lane)
+                    and re.fullmatch(r"\d+\.\d+", w[4].strip())
+                ]
+                if values:
+                    candidate = min(values, key=lambda w: abs(w[1] - block.y0))
+                    average = {"page": page_no, "rect": fitz.Rect(candidate[:4])}
+                    grade_words = [w for w in words if block.y0 - 16 <= w[1] <= block.y1 + 2 and ((w[0] < page.rect.width / 2) == in_left_lane) and w[4].strip().upper() in {"A", "B", "C", "D", "E", "F", "I"}]
+                    if grade_words:
+                        grade_word = min(grade_words, key=lambda w: abs(w[1] - candidate[1]))
+                        average_letter = {"page": page_no, "rect": fitz.Rect(grade_word[:4])}
+                    break
+            if average:
+                scores = [box for box in scores if abs(box["rect"].y0 - average["rect"].y0) > 3]
+                letters = [box for box in letters if abs(box["rect"].y0 - average["rect"].y0) > 3]
+        placements[subject] = {"scores": scores, "letters": letters, "average": average, "average_letter": average_letter}
+    doc.close()
+    return sections, placements
+
+
+def _insert_text(page, rect, text, *, font="cardserif", fontfile=None, size=9, align=0, color=(0, 0, 0), archive=None, khmer=False, khmer_css=""):
+    import fitz
+    if text in (None, ""):
+        return
+    box = fitz.Rect(rect)
+    if khmer and archive:
+        from html import escape
+        css = khmer_css + f"html,body,div{{margin:0;padding:0;font-family:KhmerCard;font-size:{size}pt;line-height:1.8;color:#000;}}"
+        page.insert_htmlbox(box, f"<div>{escape(str(text))}</div>", css=css, archive=archive, scale_low=0.86, overlay=True)
+        return
+    if fontfile:
+        page.insert_font(fontname=font, fontfile=str(fontfile))
+        measure = fitz.Font(fontfile=str(fontfile))
+        width = measure.text_length(str(text), fontsize=size)
+        if width > box.width:
+            size *= max(0.4, box.width / width * 0.94)
+            width = measure.text_length(str(text), fontsize=size)
+        if align == 1:
+            x = box.x0 + max(0, (box.width - width) / 2)
+        elif align == 2:
+            x = box.x1 - width
+        else:
+            x = box.x0
+        page.insert_text((x, box.y1 - 1.2), str(text), fontname=font, fontsize=size, color=color, overlay=True)
+
+
+def _replace_cell(page, position, value, *, letter=False, font_name="cardserif", font_path=None, archive=None, khmer=False, number_format="2f"):
+    import fitz
+    rect = position["rect"]
+    page.add_redact_annot(rect, fill=None, cross_out=False)
+    page.apply_redactions(images=fitz.PDF_REDACT_IMAGE_NONE, graphics=fitz.PDF_REDACT_LINE_ART_NONE)
+    if value in (None, ""):
+        return
+    if letter:
+        text = _grade_letter(value)
+    elif isinstance(value, (float, int)):
+        text = f"{float(value):.2f}" if number_format == "2f" else f"{float(value):g}"
+    else:
+        text = str(value)
+    _insert_text(page, rect, text, font=font_name, fontfile=font_path, size=max(7, min(10, rect.height * 0.9)), align=1, archive=archive, khmer=khmer)
+
+
+def _make_student_pdf(template_path: Path, output_path: Path, student: dict, grade: str, sections, placements, year: str):
+    import fitz
+    document = fitz.open(template_path)
+    font_archive, font_css, khmer_font, latin_font, latin_bold_font = pdf_report_font_archive()
+    # Set the most visible content first: values are put in the original cell
+    # boxes measured from the approved PDF template.
+    for subject, subject_positions in placements.items():
+        if subject == "Personal Care":
+            source_values = student["personal"]
+        else:
+            source_values = student["outcomes"].get(subject, [])
+        score_boxes = subject_positions["scores"]
+        letter_boxes = subject_positions["letters"]
+        # section letter boxes may include the score-column letters; only pair
+        # letters with data rows by matching the y-coordinate of each score.
+        if subject == "Personal Care":
+            boxes = letter_boxes[-len(source_values):] if source_values else []
+            for box, value in zip(boxes, source_values):
+                _replace_cell(document[box["page"]], box, value, font_path=latin_font)
+            continue
+        if len(score_boxes) != len(source_values):
+            raise ProcessingError(f"{grade} {subject}: PDF has {len(score_boxes)} score cells but Score System has {len(source_values)} outcome columns. Check the approved template mapping.")
+        for box, value in zip(score_boxes, source_values):
+            _replace_cell(document[box["page"]], box, value, font_path=latin_font)
+            grade_boxes = [item for item in letter_boxes if abs(item["rect"].y0 - box["rect"].y0) <= 3 and item["rect"].x0 > box["rect"].x0]
+            if grade_boxes:
+                _replace_cell(document[grade_boxes[0]["page"]], grade_boxes[0], value, letter=True, font_path=latin_font)
+        average = student["averages"].get(subject)
+        if subject_positions["average"]:
+            _replace_cell(document[subject_positions["average"]["page"]], subject_positions["average"], average, font_path=latin_font)
+            avg_letter = subject_positions.get("average_letter")
+            if avg_letter:
+                _replace_cell(document[avg_letter["page"]], avg_letter, average, letter=True, font_path=latin_font)
+
+    # Replace attendance, overall summary, and reference values in place.
+    for page in document:
+        for block in page.get_text("blocks"):
+            line = " ".join(str(block[4]).split())
+            values = None
+            if "Total School Days" in line:
+                values = [student["attendance"][0]]
+            elif "Excused Absences" in line:
+                values = [student["attendance"][1]]
+            elif "Unexcused Absence" in line:
+                values = [student["attendance"][2]]
+            elif "Times Tardy" in line:
+                values = [student["attendance"][3]]
+            elif "Overall Presence" in line:
+                presence = student["attendance"][4]
+                if isinstance(presence, (int, float)):
+                    presence = f"{presence * 100:g}%" if 0 <= float(presence) <= 1 else f"{presence:g}%"
+                values = [presence]
+            elif "Overall Average" in line:
+                values = [student["summary"][0]]
+            elif "Letter Grade" in line and "% Grade" not in line:
+                values = [student["summary"][1]]
+            if not values or values[0] in (None, ""):
+                continue
+            words = [w for w in page.get_text("words") if w[5] == block[5] and block[0] - 2 <= w[0] <= block[2] + 2]
+            candidates = [w for w in words if re.fullmatch(r"(?:\d+(?:\.\d+)?%?|[A-FI])", w[4].strip(), re.IGNORECASE)]
+            if not candidates:
+                continue
+            target = candidates[-1]
+            cell = {"page": page.number, "rect": fitz.Rect(target[:4])}
+            number_format = "g" if "Overall Average" not in line and "Total School Days" in line or "Absences" in line or "Times Tardy" in line else "2f"
+            _replace_cell(page, cell, values[0], font_path=latin_font, number_format=number_format)
+
+        # The Ref. No. is preprinted only on K2/K3 examples. Replace its old
+        # numeral with the student's sequence without disturbing its label.
+        if grade in {"K2", "K3"}:
+            ref_hits = [w for w in page.get_text("words") if w[4].strip() in {"20", "1"} and w[1] > page.rect.height - 100]
+            for word in ref_hits:
+                _replace_cell(page, {"page": page.number, "rect": fitz.Rect(word[:4])}, student["ref"], font_path=latin_font)
+
+    # Fixed field bounds were measured from the three approved Term 1 PDFs.
+    # Clear existing example values only inside these boxes, then set metadata
+    # directly from the uploaded Score System roster.
+    header_fields = {
+        "K1": {
+            "km_year": (0, (70, 171, 125, 189)), "km_name": (0, (70, 190, 190, 204)), "km_id": (0, (70, 205, 125, 224)),
+            "year": (0, (348, 172, 401, 189)), "name": (0, (347, 190, 495, 204)), "id": (0, (349, 207, 400, 225)),
+            "grade": (0, (530, 172, 562, 190)), "group": (0, (531, 190, 550, 208)), "sex": (0, (530, 207, 544, 225)),
+        },
+        "K2": {
+            "km_year": (0, (74, 194, 130, 212)), "km_name": (0, (74, 211, 145, 232)), "km_id": (0, (70, 231, 115, 249)),
+            "year": (0, (354, 194, 408, 212)), "name": (0, (354, 213, 495, 232)), "id": (0, (357, 232, 405, 250)),
+            "grade": (0, (531, 194, 562, 212)), "group": (0, (533, 213, 552, 232)), "sex": (0, (532, 232, 550, 250)),
+        },
+        "K3": {
+            "km_year": (0, (70, 183, 125, 200)), "km_name": (0, (70, 201, 145, 218)), "km_id": (0, (70, 219, 120, 238)),
+            "year": (0, (348, 183, 402, 200)), "name": (0, (347, 202, 490, 218)), "id": (0, (346, 219, 400, 238)),
+            "grade": (0, (523, 183, 553, 201)), "group": (0, (524, 202, 543, 221)), "sex": (0, (524, 220, 542, 239)),
+        },
+    }
+    field_values = {
+        "km_year": year, "km_name": student.get("khmer_name"), "km_id": student.get("id"),
+        "year": year, "name": student.get("name"), "id": student.get("id"),
+        "grade": student.get("grade_label", grade),
+        "group": student.get("group"), "sex": student.get("sex"),
+    }
+    for key, (page_no, rect) in header_fields[grade].items():
+        page = document[page_no]
+        bounds = fitz.Rect(rect)
+        page.add_redact_annot(bounds, fill=None, cross_out=False)
+        page.apply_redactions(images=fitz.PDF_REDACT_IMAGE_NONE, graphics=fitz.PDF_REDACT_LINE_ART_NONE)
+        value = field_values.get(key)
+        if value in (None, ""):
+            continue
+        is_khmer = key.startswith("km_") and key == "km_name"
+        font_path = khmer_font if is_khmer else latin_font
+        font_name = "cardkhmer" if is_khmer else "cardserif"
+        _insert_text(page, bounds, value, font=font_name, fontfile=font_path, size=9 if not is_khmer else 10, archive=font_archive, khmer=is_khmer, khmer_css=font_css)
+    document.save(output_path, garbage=3, deflate=True)
+    document.close()
+
+
+def generate_early_years_report_cards(upload, grade: str, academic_year: str) -> dict:
+    grade = (grade or "").strip().upper()
+    if grade not in PROFILES:
+        raise ProcessingError("Choose K1, K2, or K3.")
+    if not academic_year.strip():
+        raise ProcessingError("Enter the Academic Year for the report cards.")
+    if upload is None:
+        raise ProcessingError("Choose a saved K Score System workbook.")
+    job_id = uuid.uuid4().hex
+    job_dir = Path(settings.MLCIS_JOB_DIR) / job_id
+    job_dir.mkdir(parents=True, exist_ok=False)
+    source_path = job_dir / Path(upload.name).name
+    with source_path.open("wb+") as output:
+        for chunk in upload.chunks():
+            output.write(chunk)
+    workbook = None
+    try:
+        students, workbook, sheet = _score_students(source_path, grade)
+        template_path = Path(settings.BASE_DIR) / f"templates/early-years/{grade.lower()}/report-card-term1.pdf"
+        if not template_path.is_file():
+            raise ProcessingError(f"The approved {grade} Term 1 report-card PDF is not configured.")
+        sections, placements = _pdf_layout(template_path, grade)
+        missing = [subject for subject in SCORE_LAYOUTS[grade] if subject in SUBJECT_ALIASES and subject not in sections]
+        if missing:
+            raise ProcessingError(f"The {grade} report-card PDF is missing subject sections: {', '.join(missing)}.")
+        report_dir = job_dir / "cards"
+        report_dir.mkdir()
+        for index, student in enumerate(students, start=1):
+            name = safe_filename(student["name"])
+            _make_student_pdf(template_path, report_dir / f"{index:02d}-{name}.pdf", student, grade, sections, placements, academic_year)
+        archive = job_dir / f"Report_Card_{grade}_Term_1.zip"
+        with zipfile.ZipFile(archive, "w", compression=zipfile.ZIP_DEFLATED) as zipped:
+            for path in sorted(report_dir.glob("*.pdf")):
+                zipped.write(path, arcname=path.name)
+        return {
+            "job_id": job_id,
+            "grade": grade,
+            "term": "T1",
+            "student_count": len(students),
+            "output": {"filename": archive.name, "download": f"/api/early-years/reports/download/{job_id}/"},
+            "note": "Scores, saved averages, and attendance were read from the uploaded Score System. Per-outcome letter grades use the report card's printed scale. The uploaded workbook was not changed or recalculated.",
+        }
+    except Exception:
+        shutil.rmtree(job_dir, ignore_errors=True)
+        raise
+    finally:
+        if workbook is not None:
+            workbook.close()
+
+
+def consume_early_years_reports(job_id: str) -> tuple[bytes, str]:
+    if not re.fullmatch(r"[0-9a-f]{32}", job_id or ""):
+        raise ProcessingError("Requested report-card output was not found.")
+    job_dir = Path(settings.MLCIS_JOB_DIR) / job_id
+    matches = list(job_dir.glob("Report_Card_K[1-3]_Term_1.zip"))
+    if len(matches) != 1:
+        raise ProcessingError("Requested report-card output was not found.")
+    output = matches[0]
+    content = output.read_bytes()
+    shutil.rmtree(job_dir, ignore_errors=True)
+    return content, output.name
