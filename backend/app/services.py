@@ -8,6 +8,7 @@ column mappings, credits, report cell maps, or template paths.
 from __future__ import annotations
 
 import uuid
+import logging
 import zipfile
 import json
 import time
@@ -33,6 +34,8 @@ from openpyxl.formula.translate import Translator
 from openpyxl.utils import column_index_from_string
 
 from .grade_config import GradeConfig, SubjectMapping, load_grade_config
+
+logger = logging.getLogger(__name__)
 
 
 class ProcessingError(Exception):
@@ -2666,6 +2669,8 @@ def recalculate_scoring_workbook_if_needed(
     formulas = load_workbook(workbook_path, read_only=True, data_only=False, keep_vba=True)
     cached = load_workbook(workbook_path, read_only=True, data_only=True, keep_vba=True)
     needs_recalculation = False
+    formula_rows = None
+    cached_rows = None
     try:
         if sheet_name not in formulas.sheetnames or sheet_name not in cached.sheetnames:
             return workbook_path
@@ -2692,6 +2697,12 @@ def recalculate_scoring_workbook_if_needed(
                 needs_recalculation = True
                 break
     finally:
+        # Read-only worksheet iterators own ZIP streams. Close them before the
+        # workbook, otherwise Windows may keep the uploaded temp file locked.
+        for row_iterator in (formula_rows, cached_rows):
+            close_iterator = getattr(row_iterator, "close", None)
+            if close_iterator is not None:
+                close_iterator()
         formulas.close()
         cached.close()
 
@@ -2982,7 +2993,13 @@ def generate_reports_for_job(
             calculated_path, grade, period, attendance_workbook
         )
     finally:
-        reviewed_path.unlink(missing_ok=True)
+        try:
+            reviewed_path.unlink(missing_ok=True)
+        except PermissionError:
+            # Preserve the useful ProcessingError (for example, missing saved
+            # formula results) instead of masking it with a Windows file lock.
+            logger.warning("Could not remove temporary reviewed scoring workbook: %s", reviewed_path,
+                           exc_info=True)
         if calculated_path is not None and calculated_path != reviewed_path:
             shutil.rmtree(calculated_path.parent.parent, ignore_errors=True)
     release_memory()
