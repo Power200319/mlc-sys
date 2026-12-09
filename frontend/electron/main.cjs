@@ -11,6 +11,8 @@ let windowRef
 let backendPort
 let quitting = false
 let updatePromptOpen = false
+let updateProgressWindow
+let updateProgressState
 
 const singleInstance = app.requestSingleInstanceLock()
 if (!singleInstance) app.quit()
@@ -192,6 +194,45 @@ async function createWindow() {
   await windowRef.loadURL(`http://127.0.0.1:${webPort}/`)
 }
 
+function renderUpdateProgress() {
+  if (!updateProgressWindow || updateProgressWindow.isDestroyed() || !updateProgressState) return
+  const payload = JSON.stringify(updateProgressState)
+  updateProgressWindow.webContents.executeJavaScript(`window.setUpdateProgress(${payload})`).catch(() => {})
+}
+
+function showUpdateProgress(version) {
+  updateProgressState = { version, percent: 0, transferred: 0, total: 0, bytesPerSecond: 0 }
+  updateProgressWindow = new BrowserWindow({
+    width: 520,
+    height: 300,
+    parent: windowRef,
+    show: false,
+    resizable: false,
+    minimizable: false,
+    maximizable: false,
+    autoHideMenuBar: true,
+    title: 'កំពុងទាញយកកំណែថ្មី',
+    backgroundColor: '#f3f5f9',
+    webPreferences: {
+      contextIsolation: true,
+      nodeIntegration: false,
+      sandbox: true,
+    },
+  })
+  updateProgressWindow.once('ready-to-show', () => updateProgressWindow?.show())
+  updateProgressWindow.webContents.once('did-finish-load', renderUpdateProgress)
+  updateProgressWindow.loadFile(path.join(__dirname, 'update-progress.html')).catch((error) => {
+    fs.appendFile(path.join(app.getPath('userData'), 'desktop-updates.log'), `Update progress window failed: ${error.message}\n`, () => {})
+  })
+}
+
+function closeUpdateProgress() {
+  if (updateProgressWindow && !updateProgressWindow.isDestroyed()) updateProgressWindow.close()
+  updateProgressWindow = undefined
+  updateProgressState = undefined
+  if (windowRef && !windowRef.isDestroyed()) windowRef.setProgressBar(-1)
+}
+
 function setupWindowsAutoUpdater() {
   if (!app.isPackaged || process.platform !== 'win32') return
 
@@ -204,7 +245,32 @@ function setupWindowsAutoUpdater() {
   const logPath = path.join(app.getPath('userData'), 'desktop-updates.log')
   const log = (message) => fs.appendFile(logPath, `${new Date().toISOString()} ${message}\n`, () => {})
 
-  autoUpdater.on('error', (error) => log(`Update check failed: ${error.message}`))
+  autoUpdater.on('error', (error) => {
+    log(`Update check failed: ${error.message}`)
+    if (updateProgressWindow) {
+      closeUpdateProgress()
+      if (windowRef && !windowRef.isDestroyed()) {
+        dialog.showMessageBox(windowRef, {
+          type: 'error',
+          title: 'ទាញយកកំណែថ្មីមិនបាន',
+          message: 'ទាញយកកំណែថ្មីមិនបានសម្រេច។',
+          detail: 'សូមពិនិត្យអ៊ីនធឺណិត ហើយសាកល្បងម្ដងទៀតនៅពេលក្រោយ។',
+          buttons: ['យល់ព្រម'],
+        })
+      }
+    }
+  })
+  autoUpdater.on('download-progress', (progress) => {
+    updateProgressState = {
+      version: updateProgressState?.version || app.getVersion(),
+      percent: Math.max(0, Math.min(100, progress.percent || 0)),
+      transferred: progress.transferred || 0,
+      total: progress.total || 0,
+      bytesPerSecond: progress.bytesPerSecond || 0,
+    }
+    windowRef?.setProgressBar(updateProgressState.percent / 100)
+    renderUpdateProgress()
+  })
   autoUpdater.on('update-available', async (info) => {
     if (updatePromptOpen || !windowRef || windowRef.isDestroyed()) return
     updatePromptOpen = true
@@ -218,15 +284,20 @@ function setupWindowsAutoUpdater() {
         defaultId: 0,
         cancelId: 1,
       })
-      if (choice.response === 0) await autoUpdater.downloadUpdate()
+      if (choice.response === 0) {
+        showUpdateProgress(info.version)
+        await autoUpdater.downloadUpdate()
+      }
     } catch (error) {
       log(`Could not start update download: ${error instanceof Error ? error.message : String(error)}`)
+      if (updateProgressWindow) closeUpdateProgress()
     } finally {
       updatePromptOpen = false
     }
   })
 
   autoUpdater.on('update-downloaded', async (info) => {
+    closeUpdateProgress()
     if (!windowRef || windowRef.isDestroyed()) return
     const choice = await dialog.showMessageBox(windowRef, {
       type: 'info',

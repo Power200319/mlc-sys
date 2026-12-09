@@ -59,7 +59,8 @@ the installer and publishes the release assets and update metadata. The first
 auto-update-enabled release is `1.0.1`. Because the `1.0.1` release metadata
 uses an incorrect installer URL, users on `1.0.0` or `1.0.1` should install
 `1.0.2` manually once. Later versions can be installed inside the app after it
-detects a release.
+detects a release. While downloading, a progress window shows percentage,
+transfer speed, and approximate time remaining.
 
 The macOS build does not auto-update because the app is not Apple-signed yet.
 

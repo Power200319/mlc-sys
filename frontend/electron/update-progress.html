@@ -1,0 +1,60 @@
+<!doctype html>
+<html lang="km">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>កំពុងទាញយកកំណែថ្មី</title>
+    <style>
+      :root { color-scheme: light; font-family: "Khmer UI", "Noto Sans Khmer", "Segoe UI", sans-serif; }
+      * { box-sizing: border-box; }
+      body { margin: 0; min-height: 100vh; display: grid; place-items: center; background: #f3f5f9; color: #182230; }
+      main { width: 100%; padding: 30px 34px; }
+      h1 { margin: 0 0 8px; color: #245fe8; font-size: 25px; text-align: center; }
+      .version { margin: 0 0 28px; color: #637087; text-align: center; font-size: 15px; }
+      .progress-row { display: flex; align-items: center; gap: 14px; }
+      progress { width: 100%; height: 18px; appearance: none; border: 0; border-radius: 999px; overflow: hidden; }
+      progress::-webkit-progress-bar { background: #dce5f8; border-radius: 999px; }
+      progress::-webkit-progress-value { background: #2563eb; border-radius: 999px; transition: width .2s ease; }
+      #percent { min-width: 54px; color: #245fe8; font-size: 20px; text-align: right; }
+      #details { margin: 18px 0 8px; text-align: center; font-size: 15px; }
+      #status { margin: 0; color: #71809a; text-align: center; font-size: 14px; }
+    </style>
+  </head>
+  <body>
+    <main>
+      <h1>កំពុងទាញយកកំណែថ្មី</h1>
+      <p class="version" id="version">MLCIS Gradebook</p>
+      <div class="progress-row">
+        <progress id="progress" max="100" value="0"></progress>
+        <strong id="percent">0%</strong>
+      </div>
+      <p id="details">កំពុងភ្ជាប់ដើម្បីទាញយក…</p>
+      <p id="status">សូមទុកកម្មវិធីបើក។ ពេលរួចរាល់ វានឹងបង្ហាញជម្រើស restart ដំឡើង។</p>
+    </main>
+    <script>
+      const formatBytes = (value) => {
+        if (!value) return '0 MB'
+        const mb = value / (1024 * 1024)
+        return mb >= 1024 ? `${(mb / 1024).toFixed(1)} GB` : `${mb.toFixed(1)} MB`
+      }
+      window.setUpdateProgress = (data) => {
+        const percent = Math.round(data.percent || 0)
+        document.getElementById('version').textContent = `MLCIS Gradebook កំណែ ${data.version}`
+        document.getElementById('progress').value = percent
+        document.getElementById('percent').textContent = `${percent}%`
+        const downloaded = formatBytes(data.transferred)
+        const total = formatBytes(data.total)
+        const speed = formatBytes(data.bytesPerSecond)
+        document.getElementById('details').textContent = data.total
+          ? `បានទាញយក ${downloaded} / ${total} · ល្បឿន ${speed}/វិនាទី`
+          : 'កំពុងទាញយក…'
+        if (data.bytesPerSecond > 0 && data.total > data.transferred) {
+          const seconds = (data.total - data.transferred) / data.bytesPerSecond
+          document.getElementById('status').textContent = seconds < 60
+            ? 'នៅសល់តិចជាង ១ នាទីទៀត · សូមទុកកម្មវិធីបើក'
+            : `នៅសល់ប្រហែល ${Math.ceil(seconds / 60)} នាទី · សូមទុកកម្មវិធីបើក`
+        }
+      }
+    </script>
+  </body>
+</html>
