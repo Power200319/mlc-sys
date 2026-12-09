@@ -1326,6 +1326,9 @@ def pdf_report_font_archive():
     khmer_path = khmer_fonts[0]
     latin_path = latin_fonts[0]
     bold_path = latin_bold_fonts[0]
+    font_root = Path(os.path.commonpath([
+        str(khmer_path.parent), str(latin_path.parent), str(bold_path.parent),
+    ]))
     css = (
         "@font-face{font-family:KhmerCard;src:url('%s');}"
         "@font-face{font-family:CardSerif;src:url('%s');}"
