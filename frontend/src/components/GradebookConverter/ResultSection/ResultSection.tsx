@@ -152,7 +152,7 @@ export const ResultSection = ({ result, onGenerateReports, generatingReports = f
                 disabled={generatingReports}
               />
               <span className="report-branch-template-hint">
-                {reviewedScoringWorkbook ? `Selected: ${reviewedScoringWorkbook.name}. Card values come from this workbook. If saved formula results are missing, the system recalculates its existing formulas in a temporary copy; the uploaded workbook is unchanged.` : 'Download and select the scoring workbook (.xlsm) to generate cards from its saved results.'}
+                {reviewedScoringWorkbook ? `Selected: ${reviewedScoringWorkbook.name}. Report cards read saved scores and summary values directly from this workbook; the system does not recalculate them.` : 'Download and select the scoring workbook (.xlsm) to generate cards from its saved results.'}
               </span>
               <label htmlFor="attendance-workbook">Attendance workbook (.xlsx, optional)</label>
               <input
