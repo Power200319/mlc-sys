@@ -43,7 +43,7 @@ jobs:
 
       - name: Build Windows installer
         working-directory: frontend
-        run: npm run desktop:package
+        run: npm run desktop:build && npx electron-builder --publish never
 
       - name: Upload installer
         uses: actions/upload-artifact@v6
