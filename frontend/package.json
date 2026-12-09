@@ -64,6 +64,7 @@
       "category": "public.app-category.education"
     },
     "win": {
+      "artifactName": "MLCIS-Gradebook-Setup-${version}.${ext}",
       "target": [
         "nsis"
       ]

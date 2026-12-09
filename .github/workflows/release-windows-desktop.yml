@@ -34,7 +34,12 @@ jobs:
           $PackageVersion = (Get-Content frontend/package.json | ConvertFrom-Json).version
           $ReleaseTag = $env:GITHUB_REF_NAME
           if ($ReleaseTag.StartsWith("repair-")) {
-            $ReleaseTag = $ReleaseTag.Substring(7)
+            $RepairTag = $ReleaseTag.Substring(7)
+            if ($RepairTag -match '^(v\d+\.\d+\.\d+)(?:-r\d+)?$') {
+              $ReleaseTag = $Matches[1]
+            } else {
+              throw "Invalid repair tag $env:GITHUB_REF_NAME"
+            }
           }
           if ($ReleaseTag -ne "v$PackageVersion") {
             throw "Tag $ReleaseTag does not match package version v$PackageVersion"
@@ -83,5 +88,10 @@ jobs:
           $Names = @($Release.assets | ForEach-Object { $_.name })
           if (-not ($Names | Where-Object { $_ -like "*.exe" })) { throw "The Windows installer was not attached to the release" }
           if (-not ($Names -contains "latest.yml")) { throw "The auto-update metadata latest.yml was not attached to the release" }
+          $UpdateMetadata = Get-Content frontend/release/latest.yml -Raw
+          $InstallerPath = [regex]::Match($UpdateMetadata, '(?m)^\s*-\s+url:\s*(\S+)').Groups[1].Value
+          if (-not $InstallerPath -or -not ($Names -contains $InstallerPath)) {
+            throw "latest.yml points to '$InstallerPath', but that installer name is not attached to the release"
+          }
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
