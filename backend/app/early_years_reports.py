@@ -81,10 +81,10 @@ PDF_REGIONS = {
         "English": (0, (200, 245), (245, 285), (298, 720)),
         "Mathematics": (0, (470, 505), (520, 560), (289, 492)),
         "Personal Care": (0, None, (500, 535), (590, 735)),
-        "Science": (1, (200, 245), (250, 290), (64, 260)),
+        "Science": (1, (200, 245), (250, 290), (64, 256)),
         "Khmer": (1, (470, 510), (515, 555), (65, 225)),
         "Child Development": (1, (470, 510), (520, 560), (304, 446)),
-        "Class Behavior": (1, (200, 245), (245, 285), (357, 455)),
+        "Class Behavior": (1, (200, 245), (245, 285), (330, 444)),
     },
     "K3": {
         "English": (0, (215, 260), (260, 300), (278, 735)),
@@ -253,7 +253,7 @@ def _pdf_layout(template_path: Path, grade: str):
     return sections, placements
 
 
-def _insert_text(page, rect, text, *, font="cardserif", fontfile=None, size=9, align=0, color=(0, 0, 0), archive=None, khmer=False, khmer_css=""):
+def _insert_text(page, rect, text, *, font="cardserif", fontfile=None, size=9, align=0, color=(0, 0, 0), archive=None, khmer=False, khmer_css="", baseline=None):
     import fitz
     if text in (None, ""):
         return
@@ -276,7 +276,7 @@ def _insert_text(page, rect, text, *, font="cardserif", fontfile=None, size=9, a
             x = box.x1 - width
         else:
             x = box.x0
-        page.insert_text((x, box.y1 - 1.2), str(text), fontname=font, fontsize=size, color=color, overlay=True)
+        page.insert_text((x, baseline if baseline is not None else box.y1 - 1.2), str(text), fontname=font, fontsize=size, color=color, overlay=True)
 
 
 def _replace_cell(page, position, value, *, letter=False, font_name="cardserif", font_path=None, archive=None, khmer=False, number_format="2f"):
@@ -313,7 +313,7 @@ def _make_student_pdf(template_path: Path, output_path: Path, student: dict, gra
         if subject == "Personal Care":
             boxes = letter_boxes[-len(source_values):] if source_values else []
             for box, value in zip(boxes, source_values):
-                _replace_cell(document[box["page"]], box, value, font_path=latin_font)
+                _replace_cell(document[box["page"]], box, value, letter=True, font_path=latin_font)
             continue
         if len(score_boxes) != len(source_values):
             raise ProcessingError(f"{grade} {subject}: PDF has {len(score_boxes)} score cells but Score System has {len(source_values)} outcome columns. Check the approved template mapping.")
@@ -351,7 +351,7 @@ def _make_student_pdf(template_path: Path, output_path: Path, student: dict, gra
                 values = [student["summary"][0]]
             elif "Letter Grade" in line and "% Grade" not in line:
                 values = [student["summary"][1]]
-            if not values or values[0] in (None, ""):
+            if not values:
                 continue
             words = [w for w in page.get_text("words") if w[5] == block[5] and block[0] - 2 <= w[0] <= block[2] + 2]
             candidates = [w for w in words if re.fullmatch(r"(?:\d+(?:\.\d+)?%?|[A-FI])", w[4].strip(), re.IGNORECASE)]
@@ -359,7 +359,16 @@ def _make_student_pdf(template_path: Path, output_path: Path, student: dict, gra
                 continue
             target = candidates[-1]
             cell = {"page": page.number, "rect": fitz.Rect(target[:4])}
-            number_format = "g" if "Overall Average" not in line and "Total School Days" in line or "Absences" in line or "Times Tardy" in line else "2f"
+            # Redact the template's example value even when the corresponding
+            # Score System cell is blank; never present mock attendance or
+            # summary values as if they belonged to this student.
+            if values[0] in (None, ""):
+                _replace_cell(page, cell, None, font_path=latin_font)
+                continue
+            is_attendance_count = any(label in line for label in (
+                "Total School Days", "Excused Absences", "Unexcused Absence", "Times Tardy",
+            ))
+            number_format = "g" if is_attendance_count else "2f"
             _replace_cell(page, cell, values[0], font_path=latin_font, number_format=number_format)
 
         # The Ref. No. is preprinted only on K2/K3 examples. Replace its old
@@ -367,26 +376,26 @@ def _make_student_pdf(template_path: Path, output_path: Path, student: dict, gra
         if grade in {"K2", "K3"}:
             ref_hits = [w for w in page.get_text("words") if w[4].strip() in {"20", "1"} and w[1] > page.rect.height - 100]
             for word in ref_hits:
-                _replace_cell(page, {"page": page.number, "rect": fitz.Rect(word[:4])}, student["ref"], font_path=latin_font)
+                _replace_cell(page, {"page": page.number, "rect": fitz.Rect(word[:4])}, student["ref"], font_path=latin_font, number_format="g")
 
     # Fixed field bounds were measured from the three approved Term 1 PDFs.
     # Clear existing example values only inside these boxes, then set metadata
     # directly from the uploaded Score System roster.
     header_fields = {
         "K1": {
-            "km_year": (0, (70, 171, 125, 189)), "km_name": (0, (70, 190, 190, 204)), "km_id": (0, (70, 205, 125, 224)),
-            "year": (0, (348, 172, 401, 189)), "name": (0, (347, 190, 495, 204)), "id": (0, (349, 207, 400, 225)),
-            "grade": (0, (530, 172, 562, 190)), "group": (0, (531, 190, 550, 208)), "sex": (0, (530, 207, 544, 225)),
+            "km_year": (0, (70, 171, 125, 187)), "km_name": (0, (70, 189, 190, 204)), "km_id": (0, (70, 206, 125, 221)),
+            "year": (0, (348, 172, 401, 188)), "name": (0, (347, 190, 495, 205)), "id": (0, (349, 207, 400, 221)),
+            "grade": (0, (530, 172, 562, 188)), "group": (0, (531, 190, 550, 205)), "sex": (0, (530, 207, 544, 221)),
         },
         "K2": {
-            "km_year": (0, (74, 194, 130, 212)), "km_name": (0, (74, 211, 145, 232)), "km_id": (0, (70, 231, 115, 249)),
-            "year": (0, (354, 194, 408, 212)), "name": (0, (354, 213, 495, 232)), "id": (0, (357, 232, 405, 250)),
-            "grade": (0, (531, 194, 562, 212)), "group": (0, (533, 213, 552, 232)), "sex": (0, (532, 232, 550, 250)),
+            "km_year": (0, (74, 194, 130, 210)), "km_name": (0, (74, 212, 145, 233)), "km_id": (0, (70, 231, 115, 246)),
+            "year": (0, (354, 194, 408, 210)), "name": (0, (354, 212, 495, 229)), "id": (0, (357, 231, 405, 247)),
+            "grade": (0, (531, 194, 562, 210)), "group": (0, (533, 212, 552, 229)), "sex": (0, (532, 231, 550, 247)),
         },
         "K3": {
-            "km_year": (0, (70, 183, 125, 200)), "km_name": (0, (70, 201, 145, 218)), "km_id": (0, (70, 219, 120, 238)),
-            "year": (0, (348, 183, 402, 200)), "name": (0, (347, 202, 490, 218)), "id": (0, (346, 219, 400, 238)),
-            "grade": (0, (523, 183, 553, 201)), "group": (0, (524, 202, 543, 221)), "sex": (0, (524, 220, 542, 239)),
+            "km_year": (0, (70, 183, 125, 199)), "km_name": (0, (70, 200, 145, 220)), "km_id": (0, (70, 219, 120, 235)),
+            "year": (0, (348, 183, 402, 199)), "name": (0, (347, 202, 490, 219)), "id": (0, (346, 219, 400, 237)),
+            "grade": (0, (523, 183, 553, 199)), "group": (0, (524, 202, 543, 219)), "sex": (0, (524, 220, 542, 237)),
         },
     }
     field_values = {
@@ -395,18 +404,39 @@ def _make_student_pdf(template_path: Path, output_path: Path, student: dict, gra
         "grade": student.get("grade_label", grade),
         "group": student.get("group"), "sex": student.get("sex"),
     }
+    # Apply all header redactions together so a later overlapping redaction
+    # cannot erase text inserted for an earlier field.
+    header_bounds = {}
     for key, (page_no, rect) in header_fields[grade].items():
         page = document[page_no]
         bounds = fitz.Rect(rect)
         page.add_redact_annot(bounds, fill=None, cross_out=False)
-        page.apply_redactions(images=fitz.PDF_REDACT_IMAGE_NONE, graphics=fitz.PDF_REDACT_LINE_ART_NONE)
+        header_bounds[key] = (page, bounds)
+    for page_no in {item[0] for item in header_fields[grade].values()}:
+        document[page_no].apply_redactions(images=fitz.PDF_REDACT_IMAGE_NONE, graphics=fitz.PDF_REDACT_LINE_ART_NONE)
+
+    header_baselines = {
+        "K1": {"km_year": 183.4, "km_name": None, "km_id": 217.1, "year": 183.8, "name": 200.7, "id": 217.5, "grade": 183.8, "group": 200.7, "sex": 217.5},
+        # insert_text extraction bounds extend ~1.9pt below the baseline, so
+        # use the baseline that reproduces the original PDF's value row.
+        "K2": {"km_year": 206.5, "km_name": None, "km_id": 242.6, "year": 206.5, "name": 225.3, "id": 243.1, "grade": 206.5, "group": 225.3, "sex": 243.1},
+        "K3": {"km_year": 195.2, "km_name": None, "km_id": 230.8, "year": 195.6, "name": 213.4, "id": 228.5, "grade": 195.6, "group": 213.4, "sex": 231.2},
+    }
+    header_text_x = {
+        "K1": {"km_year": 72.4, "km_name": 72.4, "km_id": 72.4, "year": 350.4, "name": 351.0, "id": 351.0, "grade": 532.1, "group": 533.3, "sex": 532.8},
+        "K2": {"km_year": 76.7, "km_name": 76.4, "km_id": 72.4, "year": 356.0, "name": 357.5, "id": 359.1, "grade": 533.8, "group": 535.0, "sex": 534.5},
+        "K3": {"km_year": 72.4, "km_name": 72.2, "km_id": 72.4, "year": 350.4, "name": 349.2, "id": 348.5, "grade": 525.4, "group": 526.6, "sex": 526.1},
+    }
+    for key, (page, bounds) in header_bounds.items():
         value = field_values.get(key)
         if value in (None, ""):
             continue
         is_khmer = key.startswith("km_") and key == "km_name"
         font_path = khmer_font if is_khmer else latin_font
         font_name = "cardkhmer" if is_khmer else "cardserif"
-        _insert_text(page, bounds, value, font=font_name, fontfile=font_path, size=9 if not is_khmer else 10, archive=font_archive, khmer=is_khmer, khmer_css=font_css)
+        if grade in header_text_x:
+            bounds.x0 = header_text_x[grade][key]
+        _insert_text(page, bounds, value, font=font_name, fontfile=font_path, size=9 if not is_khmer else 10, archive=font_archive, khmer=is_khmer, khmer_css=font_css, baseline=header_baselines[grade][key])
     document.save(output_path, garbage=3, deflate=True)
     document.close()
 

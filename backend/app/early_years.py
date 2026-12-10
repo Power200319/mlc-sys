@@ -93,9 +93,46 @@ def is_legacy_xls(upload) -> bool:
 
 
 def _libreoffice() -> str | None:
+    configured = os.environ.get("MLCIS_LIBREOFFICE_PATH")
+    if configured and Path(configured).is_file():
+        return configured
     executable = shutil.which("libreoffice") or shutil.which("soffice")
     if executable:
         return executable
+    # GUI apps launched from Finder/Electron often receive a minimal PATH, so
+    # Homebrew and LibreOffice.app binaries may not be discoverable via which.
+    if os.name == "posix":
+        candidates = (
+            Path("/Applications/LibreOffice.app/Contents/MacOS/soffice"),
+            Path("/Applications/LibreOffice.app/Contents/MacOS/soffice.bin"),
+            Path.home() / "Applications/LibreOffice.app/Contents/MacOS/soffice",
+            Path.home() / "Applications/LibreOffice.app/Contents/MacOS/soffice.bin",
+            Path("/opt/homebrew/bin/soffice"),
+            Path("/usr/local/bin/soffice"),
+            Path("/opt/homebrew/bin/libreoffice"),
+            Path("/usr/local/bin/libreoffice"),
+        )
+        for candidate in candidates:
+            if candidate.is_file():
+                return str(candidate)
+        # If LibreOffice was installed in a nonstandard folder, ask macOS
+        # Spotlight for its app bundle and use the bundled headless binary.
+        mdfind = shutil.which("mdfind")
+        if mdfind:
+            try:
+                result = subprocess.run(
+                    [mdfind, "kMDItemCFBundleIdentifier == 'org.libreoffice.script'"],
+                    capture_output=True,
+                    text=True,
+                    timeout=5,
+                    check=False,
+                )
+                for bundle in result.stdout.splitlines():
+                    candidate = Path(bundle) / "Contents/MacOS/soffice"
+                    if candidate.is_file():
+                        return str(candidate)
+            except (OSError, subprocess.TimeoutExpired):
+                pass
     # LibreOffice's Windows installer does not always add soffice to PATH.
     # Check its documented/default install locations so a backend restart is
     # sufficient after installation.
