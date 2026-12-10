@@ -73,31 +73,76 @@ SUBJECT_ALIASES = {
 PDF_REGIONS = {
     "K1": {
         "English": (0, (200, 245), (250, 290), (260, 738)),
-        "Khmer": (0, (480, 520), (530, 570), (260, 386)),
-        "Personal Care": (0, None, (510, 545), (475, 650)),
+        "Khmer": (0, (480, 520), (530, 570), (240, 386)),
+        "Personal Care": (0, None, (510, 545), (440, 650)),
         "Child Development": (1, (200, 245), (245, 290), (78, 207)),
         "Class Behavior": (1, (470, 505), (520, 560), (78, 155)),
     },
     "K2": {
         "English": (0, (200, 245), (245, 285), (298, 720)),
-        "Mathematics": (0, (470, 505), (520, 560), (289, 492)),
-        "Personal Care": (0, None, (500, 535), (590, 735)),
+        "Mathematics": (0, (470, 505), (520, 560), (270, 492)),
+        "Personal Care": (0, None, (500, 535), (550, 735)),
         "Science": (1, (200, 245), (250, 290), (64, 256)),
         "Khmer": (1, (470, 510), (515, 555), (65, 225)),
-        "Child Development": (1, (470, 510), (520, 560), (304, 446)),
-        "Class Behavior": (1, (200, 245), (245, 285), (330, 444)),
+        "Child Development": (1, (470, 510), (520, 560), (280, 446)),
+        "Class Behavior": (1, (200, 245), (245, 285), (300, 444)),
     },
     "K3": {
         "English": (0, (215, 260), (260, 300), (278, 735)),
-        "Mathematics": (0, (470, 520), (520, 565), (278, 517)),
-        "Science": (0, (475, 525), (525, 570), (610, 738)),
+        "Mathematics": (0, (470, 520), (520, 565), (260, 517)),
+        "Science": (0, (475, 525), (525, 570), (580, 738)),
         "Khmer": (1, (465, 515), (515, 560), (68, 223)),
         "Child Development": (1, (195, 245), (240, 290), (70, 208)),
-        "Class Behavior": (1, (195, 245), (240, 285), (315, 400)),
-        "Personal Care": (1, None, (510, 555), (315, 450)),
+        "Class Behavior": (1, (195, 245), (240, 285), (295, 400)),
+        "Personal Care": (1, None, (510, 555), (290, 450)),
     },
 }
 GRADE_SCALE = ((9, "A"), (8, "B"), (7, "C"), (6, "D"), (5, "E"), (0, "F"))
+
+# Header field boxes measured from the new branch PDFs. K1 and K3 share one
+# layout across the five supplied branches. K2 has letter-size and A4 versions.
+BRANCH_HEADER_LAYOUTS = {
+    "K1": {
+        "fields": {
+            "km_year": (0, (91, 157, 175, 178)), "km_name": (0, (91, 173, 180, 195)), "km_id": (0, (91, 190, 175, 211)),
+            "year": (0, (354, 157, 487, 179)), "name": (0, (354, 174, 487, 195)), "id": (0, (354, 190, 487, 211)),
+            "grade": (0, (525, 157, 558, 179)), "group": (0, (526, 174, 558, 195)), "sex": (0, (525, 190, 558, 211)),
+        },
+        "baselines": {"km_year": 173.0, "km_name": 0, "km_id": 204.6, "year": 174.5, "name": 190.5, "id": 206.5, "grade": 174.5, "group": 190.5, "sex": 206.5},
+        "text_x": {"km_year": 94, "km_name": 94, "km_id": 94, "year": 356, "name": 356, "id": 356, "grade": 526, "group": 528, "sex": 527},
+        "offsets": {"km_name": 2.8},
+    },
+    "K2-letter": {
+        "fields": {
+            "km_year": (0, (95, 180, 170, 202)), "km_name": (0, (95, 197, 175, 219)), "km_id": (0, (91, 216, 175, 239)),
+            "year": (0, (359, 180, 487, 203)), "name": (0, (359, 197, 487, 220)), "id": (0, (361, 215, 487, 239)),
+            "grade": (0, (526, 180, 558, 203)), "group": (0, (527, 197, 558, 220)), "sex": (0, (527, 215, 558, 239)),
+        },
+        "baselines": {"km_year": 194.3, "km_name": 0, "km_id": 228.6, "year": 196.5, "name": 213.5, "id": 230.5, "grade": 196.5, "group": 213.5, "sex": 230.5},
+        "text_x": {"km_year": 98, "km_name": 98, "km_id": 94, "year": 361, "name": 362, "id": 364, "grade": 528, "group": 529, "sex": 529},
+        "offsets": {"km_name": 2},
+    },
+    "K2-a4": {
+        "fields": {
+            "km_year": (0, (74, 191, 157, 215)), "km_name": (0, (73, 210, 160, 235)), "km_id": (0, (70, 228, 157, 253)),
+            "year": (0, (354, 191, 492, 217)), "name": (0, (354, 210, 492, 235)), "id": (0, (356, 228, 492, 253)),
+            "grade": (0, (531, 191, 566, 217)), "group": (0, (532, 210, 566, 235)), "sex": (0, (531, 228, 566, 253)),
+        },
+        "baselines": {"km_year": 206.1, "km_name": 0, "km_id": 242.5, "year": 207.5, "name": 224.5, "id": 241.5, "grade": 207.5, "group": 224.5, "sex": 241.5},
+        "text_x": {"km_year": 77, "km_name": 76, "km_id": 72, "year": 356, "name": 357, "id": 359, "grade": 534, "group": 535, "sex": 534},
+        "offsets": {"km_name": 2},
+    },
+    "K3": {
+        "fields": {
+            "km_year": (0, (91, 171, 172, 195)), "km_name": (0, (91, 187, 180, 211)), "km_id": (0, (91, 204, 172, 229)),
+            "year": (0, (353, 171, 482, 195)), "name": (0, (352, 188, 482, 211)), "id": (0, (351, 204, 482, 229)),
+            "grade": (0, (517, 171, 551, 195)), "group": (0, (518, 188, 551, 211)), "sex": (0, (518, 204, 551, 229)),
+        },
+        "baselines": {"km_year": 183.9, "km_name": 0, "km_id": 217.4, "year": 184.5, "name": 201.5, "id": 218.5, "grade": 184.5, "group": 201.5, "sex": 218.5},
+        "text_x": {"km_year": 94, "km_name": 94, "km_id": 94, "year": 356, "name": 355, "id": 354, "grade": 520, "group": 521, "sex": 521},
+        "offsets": {"km_name": 1.1},
+    },
+}
 
 
 def _grade_letter(value):
@@ -226,6 +271,34 @@ def _pdf_layout(template_path: Path, grade: str):
     doc = fitz.open(template_path)
     placements = {}
     sections = {subject: True for subject in PDF_REGIONS[grade]}
+    span_cache = {}
+
+    def position_for(page, page_no, word, column_bounds=None):
+        rect = fitz.Rect(word[:4])
+        if column_bounds:
+            # The PDF word box is only the width of the template's sample
+            # value. Use the full printed column so wider values such as
+            # ``10.00`` receive the same font size as ``9.00``.
+            rect.x0, rect.x1 = column_bounds
+        color = (0, 0, 0)
+        best_overlap = 0
+        if page_no not in span_cache:
+            span_cache[page_no] = [
+                span for block in page.get_text("dict")["blocks"]
+                for line in block.get("lines", []) for span in line.get("spans", [])
+            ]
+        for span in span_cache[page_no]:
+            span_rect = fitz.Rect(span["bbox"])
+            overlap = rect & span_rect
+            if overlap.is_empty:
+                continue
+            ratio = overlap.get_area() / max(0.01, min(rect.get_area(), span_rect.get_area()))
+            if ratio > best_overlap:
+                best_overlap = ratio
+                raw_color = span.get("color", 0)
+                color = (((raw_color >> 16) & 255) / 255, ((raw_color >> 8) & 255) / 255, (raw_color & 255) / 255)
+        return {"page": page_no, "rect": rect, "color": color}
+
     for subject, (page_no, score_x, letter_x, y_range) in PDF_REGIONS[grade].items():
         page = doc[page_no]
         words = page.get_text("words")
@@ -235,32 +308,37 @@ def _pdf_layout(template_path: Path, grade: str):
         for word in words:
             token = word[4].strip()
             if score_x and in_y(word) and score_x[0] <= word[0] <= score_x[1] and re.fullmatch(r"\d+\.\d+", token):
-                scores.append({"page": page_no, "rect": fitz.Rect(word[:4])})
+                scores.append(position_for(page, page_no, word, score_x))
             if in_y(word) and letter_x[0] <= word[0] <= letter_x[1] and token.upper() in {"A", "B", "C", "D", "E", "F", "I"}:
-                letters.append({"page": page_no, "rect": fitz.Rect(word[:4]), "value": token.upper()})
+                letters.append({**position_for(page, page_no, word, letter_x), "value": token.upper()})
         scores.sort(key=lambda p: (p["rect"].y0, p["rect"].x0))
         letters.sort(key=lambda p: (p["rect"].y0, p["rect"].x0))
         average = None
         average_letter = None
         if score_x:
             overall_blocks = [fitz.Rect(b[:4]) for b in page.get_text("blocks") if "overall grade" in b[4].lower()]
+            overall_blocks.sort(key=lambda block: abs(block.y0 - y_range[1]))
             for block in overall_blocks:
-                if not (y_range[1] - 3 <= block.y0 <= y_range[1] + 28):
+                # The supplied K templates put the Overall Grade label on a
+                # different baseline from its number (often 8–15pt above it).
+                # Allow the full final-row height and match in the score lane.
+                if not (y_range[0] - 25 <= block.y0 <= y_range[1] + 40):
                     continue
                 in_left_lane = score_x[0] < page.rect.width / 2
                 values = [
                     w for w in words
-                    if block.y0 - 16 <= w[1] <= block.y1 + 2
+                    if block.y0 - 24 <= w[1] <= block.y1 + 8
                     and ((w[0] < page.rect.width / 2) == in_left_lane)
+                    and score_x[0] - 2 <= w[0] <= score_x[1] + 4
                     and re.fullmatch(r"\d+\.\d+", w[4].strip())
                 ]
                 if values:
-                    candidate = min(values, key=lambda w: abs(w[1] - block.y0))
-                    average = {"page": page_no, "rect": fitz.Rect(candidate[:4])}
-                    grade_words = [w for w in words if block.y0 - 16 <= w[1] <= block.y1 + 2 and ((w[0] < page.rect.width / 2) == in_left_lane) and w[4].strip().upper() in {"A", "B", "C", "D", "E", "F", "I"}]
+                    candidate = min(values, key=lambda w: abs((w[1] + w[3]) / 2 - (block.y0 + block.y1) / 2))
+                    average = position_for(page, page_no, candidate, score_x)
+                    grade_words = [w for w in words if abs((w[1] + w[3]) / 2 - (candidate[1] + candidate[3]) / 2) <= 4 and letter_x[0] - 2 <= w[0] <= letter_x[1] + 4 and ((w[0] < page.rect.width / 2) == in_left_lane) and w[4].strip().upper() in {"A", "B", "C", "D", "E", "F", "I"}]
                     if grade_words:
-                        grade_word = min(grade_words, key=lambda w: abs(w[1] - candidate[1]))
-                        average_letter = {"page": page_no, "rect": fitz.Rect(grade_word[:4])}
+                        grade_word = min(grade_words, key=lambda w: abs(w[0] - (letter_x[0] + letter_x[1]) / 2))
+                        average_letter = position_for(page, page_no, grade_word, letter_x)
                     break
             if average:
                 scores = [box for box in scores if abs(box["rect"].y0 - average["rect"].y0) > 3]
@@ -277,8 +355,8 @@ def _insert_text(page, rect, text, *, font="cardserif", fontfile=None, size=9, a
     box = fitz.Rect(rect)
     if khmer and archive:
         from html import escape
-        css = khmer_css + f"html,body,div{{margin:0;padding:0;font-family:KhmerCard;font-size:{size}pt;line-height:1.8;color:#000;}}"
-        page.insert_htmlbox(box, f"<div>{escape(str(text))}</div>", css=css, archive=archive, scale_low=0.86, overlay=True)
+        css = khmer_css + f"html,body,div{{margin:0;padding:0;font-family:KhmerCard;font-size:{size}pt;line-height:1.1;white-space:nowrap;color:#000;}}"
+        page.insert_htmlbox(box, f"<div>{escape(str(text))}</div>", css=css, archive=archive, scale_low=0.7, overlay=True)
         return
     if fontfile:
         page.insert_font(fontname=font, fontfile=str(fontfile))
@@ -299,6 +377,9 @@ def _insert_text(page, rect, text, *, font="cardserif", fontfile=None, size=9, a
 def _replace_cell(page, position, value, *, letter=False, font_name="cardserif", font_path=None, archive=None, khmer=False, number_format="2f"):
     import fitz
     rect = position["rect"]
+    color = position.get("color")
+    if color is None:
+        color = _pdf_text_color(page, rect)
     page.add_redact_annot(rect, fill=None, cross_out=False)
     page.apply_redactions(images=fitz.PDF_REDACT_IMAGE_NONE, graphics=fitz.PDF_REDACT_LINE_ART_NONE)
     if value in (None, ""):
@@ -309,10 +390,30 @@ def _replace_cell(page, position, value, *, letter=False, font_name="cardserif",
         text = f"{float(value):.2f}" if number_format == "2f" else f"{float(value):g}"
     else:
         text = str(value)
-    _insert_text(page, rect, text, font=font_name, fontfile=font_path, size=max(7, min(10, rect.height * 0.9)), align=1, archive=archive, khmer=khmer)
+    _insert_text(page, rect, text, font=font_name, fontfile=font_path, size=max(7, min(10, rect.height * 0.9)), align=1, color=color, archive=archive, khmer=khmer)
 
 
-def _make_student_pdf(template_path: Path, output_path: Path, student: dict, grade: str, sections, placements, year: str):
+def _pdf_text_color(page, rect):
+    import fitz
+    rect = fitz.Rect(rect)
+    best_overlap = 0
+    color = (0, 0, 0)
+    for block in page.get_text("dict")["blocks"]:
+        for line in block.get("lines", []):
+            for span in line.get("spans", []):
+                span_rect = fitz.Rect(span["bbox"])
+                overlap = rect & span_rect
+                if overlap.is_empty:
+                    continue
+                ratio = overlap.get_area() / max(0.01, min(rect.get_area(), span_rect.get_area()))
+                if ratio > best_overlap:
+                    best_overlap = ratio
+                    raw_color = span.get("color", 0)
+                    color = (((raw_color >> 16) & 255) / 255, ((raw_color >> 8) & 255) / 255, (raw_color & 255) / 255)
+    return color
+
+
+def _make_student_pdf(template_path: Path, output_path: Path, student: dict, grade: str, sections, placements, year: str, branch: str = "PL"):
     import fitz
     document = fitz.open(template_path)
     font_archive, font_css, khmer_font, latin_font, latin_bold_font = pdf_report_font_archive()
@@ -330,7 +431,11 @@ def _make_student_pdf(template_path: Path, output_path: Path, student: dict, gra
         if subject == "Personal Care":
             boxes = letter_boxes[-len(source_values):] if source_values else []
             for box, value in zip(boxes, source_values):
-                _replace_cell(document[box["page"]], box, value, letter=True, font_path=latin_font)
+                # Personal Care is already stored as letter grades in columns
+                # G:K of the Score System. Preserve those values as-is; the
+                # regular subject columns contain numeric scores that need the
+                # report-card scale conversion below.
+                _replace_cell(document[box["page"]], box, value, font_path=latin_font)
             continue
         if len(score_boxes) != len(source_values):
             raise ProcessingError(f"{grade} {subject}: PDF has {len(score_boxes)} score cells but Score System has {len(source_values)} outcome columns. Check the approved template mapping.")
@@ -362,7 +467,8 @@ def _make_student_pdf(template_path: Path, output_path: Path, student: dict, gra
             elif "Overall Presence" in line:
                 presence = student["attendance"][4]
                 if isinstance(presence, (int, float)):
-                    presence = f"{presence * 100:g}%" if 0 <= float(presence) <= 1 else f"{presence:g}%"
+                    percent = presence * 100 if 0 <= float(presence) <= 1 else presence
+                    presence = f"{percent:.2f}%"
                 values = [presence]
             elif "Overall Average" in line:
                 values = [student["summary"][0]]
@@ -375,7 +481,21 @@ def _make_student_pdf(template_path: Path, output_path: Path, student: dict, gra
             if not candidates:
                 continue
             target = candidates[-1]
-            cell = {"page": page.number, "rect": fitz.Rect(target[:4])}
+            value_rect = fitz.Rect(target[:4])
+            if grade in {"K1", "K2", "K3"} and any(label in line for label in (
+                "Total School Days", "Excused Absences", "Unexcused Absence",
+                "Times Tardy", "Overall Presence",
+            )):
+                # Use each template's full attendance value cell. The sample
+                # percentage word box is too narrow, so longer values shrink
+                # far below the surrounding text size.
+                attendance_cell_bounds = {
+                    "K1": (195.38, 280.0),
+                    "K2": (247.38, 287.88),
+                    "K3": (241.62, 282.0),
+                }
+                value_rect.x0, value_rect.x1 = attendance_cell_bounds[grade]
+            cell = {"page": page.number, "rect": value_rect}
             # Redact the template's example value even when the corresponding
             # Score System cell is blank; never present mock attendance or
             # summary values as if they belonged to this student.
@@ -388,12 +508,24 @@ def _make_student_pdf(template_path: Path, output_path: Path, student: dict, gra
             number_format = "g" if is_attendance_count else "2f"
             _replace_cell(page, cell, values[0], font_path=latin_font, number_format=number_format)
 
-        # The Ref. No. is preprinted only on K2/K3 examples. Replace its old
-        # numeral with the student's sequence without disturbing its label.
-        if grade in {"K2", "K3"}:
+        # K2 keeps its preprinted reference field and receives the student's
+        # sequence. The K3 card has no reference field, so remove the sample
+        # label and value from both pages instead of carrying it into output.
+        if grade == "K2":
             ref_hits = [w for w in page.get_text("words") if w[4].strip() in {"20", "1"} and w[1] > page.rect.height - 100]
             for word in ref_hits:
                 _replace_cell(page, {"page": page.number, "rect": fitz.Rect(word[:4])}, student["ref"], font_path=latin_font, number_format="g")
+        elif grade == "K3":
+            ref_blocks = [block for block in page.get_text("blocks") if "Ref. No." in block[4]]
+            for block in ref_blocks:
+                rect = fitz.Rect(block[:4])
+                rect.x0 -= 1.5
+                rect.y0 -= 1.5
+                rect.x1 += 1.5
+                rect.y1 += 1.5
+                page.add_redact_annot(rect, fill=(1, 1, 1), cross_out=False)
+            if ref_blocks:
+                page.apply_redactions(images=fitz.PDF_REDACT_IMAGE_NONE, graphics=fitz.PDF_REDACT_LINE_ART_NONE)
 
     # Fixed field bounds were measured from the three approved Term 1 PDFs.
     # Clear existing example values only inside these boxes, then set metadata
@@ -421,17 +553,6 @@ def _make_student_pdf(template_path: Path, output_path: Path, student: dict, gra
         "grade": student.get("grade_label", grade),
         "group": student.get("group"), "sex": student.get("sex"),
     }
-    # Apply all header redactions together so a later overlapping redaction
-    # cannot erase text inserted for an earlier field.
-    header_bounds = {}
-    for key, (page_no, rect) in header_fields[grade].items():
-        page = document[page_no]
-        bounds = fitz.Rect(rect)
-        page.add_redact_annot(bounds, fill=None, cross_out=False)
-        header_bounds[key] = (page, bounds)
-    for page_no in {item[0] for item in header_fields[grade].values()}:
-        document[page_no].apply_redactions(images=fitz.PDF_REDACT_IMAGE_NONE, graphics=fitz.PDF_REDACT_LINE_ART_NONE)
-
     header_baselines = {
         "K1": {"km_year": 183.4, "km_name": None, "km_id": 217.1, "year": 183.8, "name": 200.7, "id": 217.5, "grade": 183.8, "group": 200.7, "sex": 217.5},
         # insert_text extraction bounds extend ~1.9pt below the baseline, so
@@ -444,6 +565,28 @@ def _make_student_pdf(template_path: Path, output_path: Path, student: dict, gra
         "K2": {"km_year": 76.7, "km_name": 76.4, "km_id": 72.4, "year": 356.0, "name": 357.5, "id": 359.1, "grade": 533.8, "group": 535.0, "sex": 534.5},
         "K3": {"km_year": 72.4, "km_name": 72.2, "km_id": 72.4, "year": 350.4, "name": 349.2, "id": 348.5, "grade": 525.4, "group": 526.6, "sex": 526.1},
     }
+    branch_header_layout = None
+    if branch != "PL":
+        layout_key = "K2-letter" if grade == "K2" else grade
+        if grade == "K2" and document[0].rect.height > 800:
+            layout_key = "K2-a4"
+        layout = BRANCH_HEADER_LAYOUTS[layout_key]
+        branch_header_layout = layout
+        header_fields = layout["fields"]
+        header_baselines = layout["baselines"]
+        header_text_x = layout["text_x"]
+    # Apply all header redactions together so a later overlapping redaction
+    # cannot erase text inserted for an earlier field.
+    header_bounds = {}
+    active_header_fields = header_fields if branch_header_layout else header_fields[grade]
+    for key, (page_no, rect) in active_header_fields.items():
+        page = document[page_no]
+        bounds = fitz.Rect(rect)
+        page.add_redact_annot(bounds, fill=None, cross_out=False)
+        header_bounds[key] = (page, bounds)
+    header_pages = {page_no for page_no, _ in active_header_fields.values()}
+    for page_no in header_pages:
+        document[page_no].apply_redactions(images=fitz.PDF_REDACT_IMAGE_NONE, graphics=fitz.PDF_REDACT_LINE_ART_NONE)
     for key, (page, bounds) in header_bounds.items():
         value = field_values.get(key)
         if value in (None, ""):
@@ -451,17 +594,49 @@ def _make_student_pdf(template_path: Path, output_path: Path, student: dict, gra
         is_khmer = key.startswith("km_") and key == "km_name"
         font_path = khmer_font if is_khmer else latin_font
         font_name = "cardkhmer" if is_khmer else "cardserif"
-        if grade in header_text_x:
+        if branch_header_layout:
+            bounds.x0 = header_text_x[key]
+            vertical_offset = branch_header_layout.get("offsets", {}).get(key, 0)
+            bounds.y0 += vertical_offset
+            bounds.y1 += vertical_offset
+            baseline = header_baselines[key] or None
+        elif grade in header_text_x:
             bounds.x0 = header_text_x[grade][key]
-        _insert_text(page, bounds, value, font=font_name, fontfile=font_path, size=9 if not is_khmer else 10, archive=font_archive, khmer=is_khmer, khmer_css=font_css, baseline=header_baselines[grade][key])
+            baseline = header_baselines[grade][key]
+        else:
+            baseline = None
+        font_size = 9 if not is_khmer else 10
+        if is_khmer and grade == "K1" and not branch_header_layout:
+            # The PL K1 label baseline is lower than the top-aligned HTML
+            # baseline used for Khmer. Shift the name into the label row and
+            # slightly reduce it so the glyphs do not collide with the ID row.
+            bounds.y0 += 3.7
+            bounds.y1 += 3.7
+            font_size = 8.5
+        elif is_khmer and grade == "K2" and not branch_header_layout:
+            # K2 PL's Khmer name row is lower than the field box's HTML
+            # baseline, and long names must remain on one line above the ID.
+            bounds.y0 += 5.8
+            bounds.y1 += 5.8
+            font_size = 8.5
+        elif is_khmer and grade == "K3" and not branch_header_layout:
+            # Match the K3 PL name label's printed baseline and keep tall
+            # Khmer marks clear of the ID row below.
+            bounds.y0 += 5.9
+            bounds.y1 += 5.9
+            font_size = 8.5
+        _insert_text(page, bounds, value, font=font_name, fontfile=font_path, size=font_size, archive=font_archive, khmer=is_khmer, khmer_css=font_css, baseline=baseline)
     document.save(output_path, garbage=3, deflate=True)
     document.close()
 
 
-def generate_early_years_report_cards(upload, grade: str, academic_year: str) -> dict:
+def generate_early_years_report_cards(upload, grade: str, academic_year: str, branch: str = "PL") -> dict:
     grade = (grade or "").strip().upper()
     if grade not in PROFILES:
         raise ProcessingError("Choose K1, K2, or K3.")
+    branch = (branch or "PL").strip().upper()
+    if branch not in {"PL", "BMC", "CAR", "CKD", "GPP", "PPT"}:
+        raise ProcessingError("Choose a supported report-card branch.")
     if not academic_year.strip():
         raise ProcessingError("Enter the Academic Year for the report cards.")
     if upload is None:
@@ -476,7 +651,8 @@ def generate_early_years_report_cards(upload, grade: str, academic_year: str) ->
     workbook = None
     try:
         students, workbook, sheet = _score_students(source_path, grade)
-        template_path = Path(settings.BASE_DIR) / f"templates/early-years/{grade.lower()}/report-card-term1.pdf"
+        template_name = "report-card-term1.pdf" if branch == "PL" else f"report-card-term1-{branch.lower()}.pdf"
+        template_path = Path(settings.BASE_DIR) / f"templates/early-years/{grade.lower()}/{template_name}"
         if not template_path.is_file():
             raise ProcessingError(f"The approved {grade} Term 1 report-card PDF is not configured.")
         sections, placements = _pdf_layout(template_path, grade)
@@ -487,14 +663,15 @@ def generate_early_years_report_cards(upload, grade: str, academic_year: str) ->
         report_dir.mkdir()
         for index, student in enumerate(students, start=1):
             name = safe_filename(student["name"])
-            _make_student_pdf(template_path, report_dir / f"{index:02d}-{name}.pdf", student, grade, sections, placements, academic_year)
-        archive = job_dir / f"Report_Card_{grade}_Term_1.zip"
+            _make_student_pdf(template_path, report_dir / f"{index:02d}-{name}.pdf", student, grade, sections, placements, academic_year, branch)
+        archive = job_dir / f"Report_Card_{grade}_{branch}_Term_1.zip"
         with zipfile.ZipFile(archive, "w", compression=zipfile.ZIP_DEFLATED) as zipped:
             for path in sorted(report_dir.glob("*.pdf")):
                 zipped.write(path, arcname=path.name)
         return {
             "job_id": job_id,
             "grade": grade,
+            "branch": branch,
             "term": "T1",
             "student_count": len(students),
             "output": {"filename": archive.name, "download": f"/api/early-years/reports/download/{job_id}/"},
@@ -512,7 +689,7 @@ def consume_early_years_reports(job_id: str) -> tuple[bytes, str]:
     if not re.fullmatch(r"[0-9a-f]{32}", job_id or ""):
         raise ProcessingError("Requested report-card output was not found.")
     job_dir = Path(settings.MLCIS_JOB_DIR) / job_id
-    matches = list(job_dir.glob("Report_Card_K[1-3]_Term_1.zip"))
+    matches = list(job_dir.glob("Report_Card_K[1-3]*_Term_1.zip"))
     if len(matches) != 1:
         raise ProcessingError("Requested report-card output was not found.")
     output = matches[0]

@@ -4,12 +4,12 @@ import { Footer } from '../GradebookConverter/Footer'
 import { Alert, Button } from '../ui'
 import './EarlyYearsApp.css'
 
-type Profile = { value: string; label: string; subjects: string[] }
+type Profile = { value: string; label: string; subjects: string[]; report_branches?: string[] }
 type EarlyYearsResult = {
   grade: string; term: string; student_count: number; fields_transferred: number; attendance_students?: number; subjects: string[]; warnings: string[]
   output: { available: boolean; filename: string; download: string }
 }
-type ReportResult = { grade: string; term: string; student_count: number; note: string; output: { filename: string; download: string } }
+type ReportResult = { grade: string; branch: string; term: string; student_count: number; note: string; output: { filename: string; download: string } }
 
 export const EarlyYearsApp = ({ onSwitch }: { onSwitch: () => void }) => {
   const [profiles, setProfiles] = useState<Profile[]>([])
@@ -22,6 +22,7 @@ export const EarlyYearsApp = ({ onSwitch }: { onSwitch: () => void }) => {
   const [result, setResult] = useState<EarlyYearsResult | null>(null)
   const [scoreFile, setScoreFile] = useState<File | null>(null)
   const [academicYear, setAcademicYear] = useState('2026-2027')
+  const [reportBranch, setReportBranch] = useState('PL')
   const [reportBusy, setReportBusy] = useState(false)
   const [reportError, setReportError] = useState('')
   const [reportResult, setReportResult] = useState<ReportResult | null>(null)
@@ -116,6 +117,7 @@ export const EarlyYearsApp = ({ onSwitch }: { onSwitch: () => void }) => {
     const data = new FormData()
     data.append('scoring_workbook', scoreFile)
     data.append('grade', grade)
+    data.append('branch', reportBranch)
     data.append('academic_year', academicYear)
     try {
       const response = await fetch(`${apiBase}/api/early-years/reports/`, { method: 'POST', body: data })
@@ -147,13 +149,14 @@ export const EarlyYearsApp = ({ onSwitch }: { onSwitch: () => void }) => {
         <div className="ey-heading"><span>ជំហានបន្ទាប់</span><h2>បង្កើត Report Card ពី Score System</h2><p>បន្ទាប់ពីបានបញ្ចូលពិន្ទុក្នុង Score System និង Save ក្នុង Excel រួច សូម upload file នេះដើម្បីបង្កើតកាត។</p></div>
         <div className="ey-controls">
           <label>Grade<select value={grade} disabled={reportBusy || busy} onChange={event => { setGrade(event.target.value); setReportResult(null) }}>{profiles.length ? profiles.map(item => <option key={item.value} value={item.value}>{item.value}</option>) : <option>K1</option>}</select></label>
+          <label>Branch<select value={reportBranch} disabled={reportBusy} onChange={event => { setReportBranch(event.target.value); setReportResult(null) }}>{(selected?.report_branches || ['PL', 'BMC', 'CAR', 'CKD', 'GPP', 'PPT']).map(value => <option key={value} value={value}>{value}</option>)}</select></label>
           <label>Academic Year<input value={academicYear} disabled={reportBusy} onChange={event => setAcademicYear(event.target.value)} /></label>
         </div>
         <label className="ey-upload"><input type="file" accept=".xlsx,.xlsm,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,application/vnd.ms-excel.sheet.macroEnabled.12" disabled={reportBusy} onChange={event => { const file = event.target.files?.[0] || null; setScoreFile(file); setReportResult(null); setReportError(''); event.target.value = '' }} /><strong>ជ្រើសរើស Score System (.xlsx / .xlsm)</strong><small>{scoreFile ? `បានជ្រើស៖ ${scoreFile.name}` : 'ជ្រើសរើស workbook ដែលបានបញ្ចូលពិន្ទុ និង Save រួច'}</small></label>
         <p className="ey-report-note">ពិន្ទុ មធ្យមភាគ និងវត្តមានអានពីតម្លៃដែលបាន Save ក្នុង Score System; workbook មិនត្រូវបាន Recalculate ឬកែប្រែទេ។ Letter Grade តាមពិន្ទុនីមួយៗត្រូវបាន map តាម grading scale លើកាត។ បើលទ្ធផលរូបមន្តទទេ សូមបើកក្នុង Excel, Recalculate និង Save ជាមុន។ Template កាតបច្ចុប្បន្នគាំទ្រ Term 1។</p>
         {reportError && <Alert type="error" message={reportError} />}
         <Button onClick={generateReports} disabled={!scoreFile || reportBusy} className="ey-action">{reportBusy ? 'កំពុងបង្កើត Report Card…' : 'បង្កើត Report Card ពី Score System'}</Button>
-        {reportResult && <div className="ey-result"><h3>បង្កើតកាតបានរួចរាល់</h3><p>{reportResult.grade} · {reportResult.student_count} នាក់ · Term 1</p><button type="button" className="ey-download" disabled={downloading} onClick={() => void downloadFile(reportResult.output.download, reportResult.output.filename, setReportError)}>{downloading ? 'កំពុងទាញយក…' : `Download ${reportResult.output.filename}`}</button><p>{reportResult.note}</p></div>}
+        {reportResult && <div className="ey-result"><h3>បង្កើតកាតបានរួចរាល់</h3><p>{reportResult.grade}{reportResult.branch ? ` · ${reportResult.branch}` : ''} · {reportResult.student_count} នាក់ · Term 1</p><button type="button" className="ey-download" disabled={downloading} onClick={() => void downloadFile(reportResult.output.download, reportResult.output.filename, setReportError)}>{downloading ? 'កំពុងទាញយក…' : `Download ${reportResult.output.filename}`}</button><p>{reportResult.note}</p></div>}
       </div>
     </section></main>
     <Footer />

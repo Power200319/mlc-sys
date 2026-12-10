@@ -67,7 +67,12 @@ class XlsxBookAdapter:
 
 def early_years_profiles() -> list[dict[str, Any]]:
     return [
-        {"value": profile.grade, "label": f"{profile.grade} Early Years", "subjects": list(profile.subjects)}
+        {
+            "value": profile.grade,
+            "label": f"{profile.grade} Early Years",
+            "subjects": list(profile.subjects),
+            "report_branches": ["PL", "BMC", "CAR", "CKD", "GPP", "PPT"],
+        }
         for profile in PROFILES.values()
     ]
 
@@ -598,29 +603,17 @@ def populate_term(
 
     attendance_columns = target_attendance_columns(target)
     attendance_values = attendance_values or {}
-    total_days = [
-        values.get("total_days")
-        for values in attendance_values.values()
-        if values.get("total_days") is not None
-    ]
-    shared_total_days = (
-        total_days[0]
-        if len(attendance_values) == len(students)
-        and len(total_days) == len(students)
-        and all(value == total_days[0] for value in total_days)
-        else None
-    )
-    # The approved templates use row 12 as the shared school-day input and
-    # formulas below it mirror that value. When data is incomplete or varies
-    # by student, write each student's total directly into their row instead.
-    target.cell(12, attendance_columns["total_days"]).value = shared_total_days
+    # Attendance headings are vertically merged through row 12 in the .xls
+    # templates, so row 12 is read-only. Write imported attendance only to
+    # each student's actual data row; the workbook's merged headers and
+    # formulas remain intact when no attendance value was uploaded.
     for index in range(len(students)):
         row = start + index
         values = attendance_values.get(index)
-        if shared_total_days is None:
-            target.cell(row, attendance_columns["total_days"]).value = values.get("total_days") if values else None
-        for field in ("excused", "unexcused", "tardy"):
-            target.cell(row, attendance_columns[field]).value = values.get(field) if values else None
+        if values is None:
+            continue
+        for field in ("total_days", "excused", "unexcused", "tardy"):
+            target.cell(row, attendance_columns[field]).value = values.get(field)
 
     targets = target_columns(target)
     target_outcomes = target_outcome_columns(target)
