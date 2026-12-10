@@ -6,7 +6,7 @@ import './EarlyYearsApp.css'
 
 type Profile = { value: string; label: string; subjects: string[] }
 type EarlyYearsResult = {
-  grade: string; term: string; student_count: number; fields_transferred: number; subjects: string[]; warnings: string[]
+  grade: string; term: string; student_count: number; fields_transferred: number; attendance_students?: number; subjects: string[]; warnings: string[]
   output: { available: boolean; filename: string; download: string }
 }
 type ReportResult = { grade: string; term: string; student_count: number; note: string; output: { filename: string; download: string } }
@@ -16,6 +16,7 @@ export const EarlyYearsApp = ({ onSwitch }: { onSwitch: () => void }) => {
   const [grade, setGrade] = useState('K1')
   const [term, setTerm] = useState('T1')
   const [files, setFiles] = useState<File[]>([])
+  const [attendanceFile, setAttendanceFile] = useState<File | null>(null)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const [result, setResult] = useState<EarlyYearsResult | null>(null)
@@ -79,11 +80,25 @@ export const EarlyYearsApp = ({ onSwitch }: { onSwitch: () => void }) => {
 
   const removeFile = (file: File) => setFiles(current => current.filter(item => item !== file))
 
+  const chooseAttendanceFile = (event: ChangeEvent<HTMLInputElement>) => {
+    const file = event.target.files?.[0] || null
+    if (file && !file.name.toLowerCase().endsWith('.xlsx')) {
+      setError(`'${file.name}' is not an .xlsx attendance workbook.`)
+      event.target.value = ''
+      return
+    }
+    setAttendanceFile(file)
+    setError('')
+    setResult(null)
+    event.target.value = ''
+  }
+
   const submit = async () => {
     if (!files.length) { setError('Choose one or more .xls E-Progress workbooks.'); return }
     setBusy(true); setError(''); setResult(null)
     const data = new FormData()
     files.forEach(file => data.append('e_progress', file))
+    if (attendanceFile) data.append('attendance_workbook', attendanceFile)
     data.append('grade', grade); data.append('term', term)
     try {
       const response = await fetch(`${apiBase}/api/early-years/process/`, { method: 'POST', body: data })
@@ -123,10 +138,11 @@ export const EarlyYearsApp = ({ onSwitch }: { onSwitch: () => void }) => {
       </div>
       <div className="ey-subjects"><strong>Expected subject sheets</strong><span>{selected?.subjects.join(' • ') || 'Loading profiles…'}</span></div>
       <label className="ey-upload"><input type="file" multiple accept=".xls,application/vnd.ms-excel" onChange={chooseFile} disabled={busy}/><strong>Choose E‑Progress .xls files</strong><small>Add separate English, Khmer, Math, Science, or CP files for the same class and term</small></label>
+      <label className="ey-upload ey-attendance-upload"><input type="file" accept=".xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" onChange={chooseAttendanceFile} disabled={busy}/><strong>Optional: upload Attendance workbook (.xlsx)</strong><small>{attendanceFile ? `Selected: ${attendanceFile.name}` : 'Attendance is matched by Student ID (or name) and added to the Score System. The Report Card reads it from that Score System.'}</small></label>
       {files.length > 0 && <ul className="ey-file-list">{files.map(file => <li key={`${file.name}-${file.size}`}><span>{file.name}</span><button type="button" onClick={() => removeFile(file)} disabled={busy} aria-label={`Remove ${file.name}`}>×</button></li>)}</ul>}
       {error && <Alert type="error" message={error}/>} 
       <Button onClick={submit} disabled={!files.length || busy} className="ey-action">{busy ? 'Converting and importing…' : `Create ${term.replace('T', 'Term ')} Score System`}</Button>
-      {result && <div className="ey-result"><h3>Import complete</h3><p>{result.student_count} students · {result.fields_transferred} verified outcome values transferred</p><button type="button" className="ey-download" disabled={downloading} onClick={() => void downloadFile(result.output.download, result.output.filename, setError)}>{downloading ? 'Downloading…' : `Download ${result.output.filename}`}</button><h4>Notes</h4><ul>{result.warnings.map((note, index) => <li key={index}>{note}</li>)}</ul></div>}
+      {result && <div className="ey-result"><h3>Import complete</h3><p>{result.student_count} students · {result.fields_transferred} verified outcome values transferred{result.attendance_students ? ` · Attendance imported for ${result.attendance_students} students` : ''}</p><button type="button" className="ey-download" disabled={downloading} onClick={() => void downloadFile(result.output.download, result.output.filename, setError)}>{downloading ? 'Downloading…' : `Download ${result.output.filename}`}</button><h4>Notes</h4><ul>{result.warnings.map((note, index) => <li key={index}>{note}</li>)}</ul></div>}
       <div className="ey-report-flow">
         <div className="ey-heading"><span>ជំហានបន្ទាប់</span><h2>បង្កើត Report Card ពី Score System</h2><p>បន្ទាប់ពីបានបញ្ចូលពិន្ទុក្នុង Score System និង Save ក្នុង Excel រួច សូម upload file នេះដើម្បីបង្កើតកាត។</p></div>
         <div className="ey-controls">

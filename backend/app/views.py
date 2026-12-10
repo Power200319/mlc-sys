@@ -61,7 +61,12 @@ def process_early_years(request):
     uploads = request.FILES.getlist("e_progress")
     try:
         return JsonResponse(
-            process_early_years_workbook(uploads, request.POST.get("grade", ""), request.POST.get("term", "")),
+            process_early_years_workbook(
+                uploads,
+                request.POST.get("grade", ""),
+                request.POST.get("term", ""),
+                request.FILES.get("attendance_workbook"),
+            ),
             status=201,
         )
     except ProcessingError as error:

@@ -281,6 +281,146 @@ def student_key(name: object, student_id: object) -> str:
     return f"id:{normalized_id}" if normalized_id else f"name:{str(name or '').strip().casefold()}"
 
 
+ATTENDANCE_HEADERS = {
+    "id": {"id", "studentid"},
+    "name": {"studentsname", "studentname", "fullname", "englishname"},
+    "khmer_name": {"khmername", "fullnameinkhmer", normalize("គោតនាម និង នាម")},
+    "excused": {"excusedabsence", "excusedabsences"},
+    "unexcused": {"unexcusedabsence", "unexcusedabsences", "unexcuesdabsence", "unexcuesdabsences"},
+    "tardy": {"daytardy", "daystardy", "timestardy"},
+    "total_days": {"totalschoolday", "totalschooldays"},
+}
+
+
+def attendance_id(value: object) -> str:
+    text = str(value or "").strip().casefold()
+    if re.fullmatch(r"\d+(?:\.0+)?", text):
+        return str(int(float(text)))
+    return re.sub(r"\s+", "", text)
+
+
+def attendance_name(value: object) -> str:
+    return " ".join(str(value or "").split()).casefold()
+
+
+def _attendance_count(value: object, label: str, row: int):
+    if value in (None, ""):
+        return None
+    if isinstance(value, bool):
+        raise ProcessingError(f"Attendance row {row}: {label} must be a number.")
+    if isinstance(value, (int, float)):
+        number = value
+    else:
+        try:
+            number = float(str(value).replace(",", "").strip())
+        except (TypeError, ValueError):
+            raise ProcessingError(f"Attendance row {row}: {label} must be a number.") from None
+    if number < 0:
+        raise ProcessingError(f"Attendance row {row}: {label} cannot be negative.")
+    return int(number) if float(number).is_integer() else number
+
+
+def read_attendance_workbook(path: Path, students: list[dict[str, object]]) -> tuple[dict[int, dict[str, object]], list[str]]:
+    """Read the optional attendance sheet and align rows to the E-Progress roster."""
+    try:
+        workbook = load_workbook(path, data_only=True, read_only=True)
+    except Exception as error:
+        raise ProcessingError(f"Could not read the attendance workbook: {error}") from error
+    try:
+        sheet = workbook.active
+        header_row = None
+        columns: dict[str, int] = {}
+        required_counts = {"excused", "unexcused", "tardy", "total_days"}
+        for row in range(1, min(sheet.max_row, 12) + 1):
+            found: dict[str, int] = {}
+            for column in range(1, sheet.max_column + 1):
+                label = normalize(sheet.cell(row, column).value)
+                for field, aliases in ATTENDANCE_HEADERS.items():
+                    if label in aliases and field not in found:
+                        found[field] = column
+            if required_counts.issubset(found) and ("id" in found or "name" in found or "khmer_name" in found):
+                header_row, columns = row, found
+                break
+        if header_row is None:
+            raise ProcessingError(
+                "Attendance workbook needs Student ID, Student Name, or Khmer Name, Excused Absences, "
+                "Unexcused Absences, Day Tardy, and Total School Days columns."
+            )
+
+        id_to_students: dict[str, list[int]] = {}
+        name_to_students: dict[str, list[int]] = {}
+        khmer_to_students: dict[str, list[int]] = {}
+        for index, student in enumerate(students):
+            identifier = attendance_id(student.get("ID"))
+            name = attendance_name(student.get("Full Name"))
+            khmer = attendance_name(student.get("Khmer Name"))
+            if identifier:
+                id_to_students.setdefault(identifier, []).append(index)
+            if name:
+                name_to_students.setdefault(name, []).append(index)
+            if khmer:
+                khmer_to_students.setdefault(khmer, []).append(index)
+
+        aligned: dict[int, dict[str, object]] = {}
+        unknown = 0
+        duplicates = 0
+        for row in range(header_row + 1, sheet.max_row + 1):
+            def cell_value(field: str):
+                column = columns.get(field)
+                if column is None:
+                    return None
+                cell = sheet.cell(row, column)
+                value = cell.value
+                if field == "id" and isinstance(value, (int, float)) and not isinstance(value, bool):
+                    number_format = cell.number_format.split(";")[0]
+                    if float(value).is_integer() and re.fullmatch(r"0+", number_format):
+                        value = str(int(value)).zfill(len(number_format))
+                return value
+
+            identifier = attendance_id(cell_value("id"))
+            name = attendance_name(cell_value("name"))
+            khmer_name = attendance_name(cell_value("khmer_name"))
+            if not (identifier or name or khmer_name):
+                continue
+            student_index = None
+            if identifier and len(id_to_students.get(identifier, [])) == 1:
+                student_index = id_to_students[identifier][0]
+            if student_index is None:
+                for candidate_name in (name, khmer_name):
+                    matches = name_to_students.get(candidate_name, []) or khmer_to_students.get(candidate_name, [])
+                    if len(matches) == 1:
+                        student_index = matches[0]
+                        break
+            if student_index is None:
+                unknown += 1
+                continue
+            if student_index in aligned:
+                duplicates += 1
+                continue
+            counts = {
+                field: _attendance_count(cell_value(field), label, row)
+                for field, label in (
+                    ("excused", "Excused Absences"),
+                    ("unexcused", "Unexcused Absences"),
+                    ("tardy", "Day Tardy"),
+                    ("total_days", "Total School Days"),
+                )
+            }
+            if any(value is not None for value in counts.values()):
+                aligned[student_index] = counts
+
+        warnings = []
+        if unknown:
+            warnings.append(f"Attendance: {unknown} row(s) did not match an E-Progress student and were skipped.")
+        if duplicates:
+            warnings.append(f"Attendance: {duplicates} duplicate student row(s) were skipped; the first matched row was kept.")
+        if not aligned:
+            warnings.append("Attendance workbook had no student attendance values; attendance remains blank in the Score System.")
+        return aligned, warnings
+    finally:
+        workbook.close()
+
+
 def rosters_match(reference: list[dict[str, object]], candidate: list[dict[str, object]]) -> bool:
     if len(reference) != len(candidate):
         return False
@@ -383,6 +523,25 @@ def target_identity_columns(sheet) -> dict[str, int]:
     return columns
 
 
+def target_attendance_columns(sheet) -> dict[str, int]:
+    aliases = {
+        "totalschooldays": "total_days",
+        "excusedabsences": "excused",
+        "unexcusedabsences": "unexcused",
+        "daystardy": "tardy",
+        "overallpresence": "presence",
+    }
+    columns = {}
+    for column in range(1, sheet.max_column + 1):
+        field = aliases.get(normalize(sheet.cell(10, column).value))
+        if field:
+            columns[field] = column
+    required = set(aliases.values())
+    if not required.issubset(columns):
+        raise ProcessingError("Could not verify attendance columns in the Early Years Score System template.")
+    return columns
+
+
 def clear_input_constants(sheet) -> None:
     """Remove sample typed values while preserving formulas and formatting."""
     start = _first_data_row_xlsx(sheet)
@@ -412,6 +571,7 @@ def populate_term(
     students: list[dict[str, object]],
     subject_values: dict[str, dict[str, dict[tuple[str, str, str], object]]],
     profile: EarlyYearsProfile,
+    attendance_values: dict[int, dict[str, object]] | None = None,
 ) -> tuple[int, list[str]]:
     term_sheet = target_term_sheet_name(workbook, term)
     target = workbook[term_sheet]
@@ -435,6 +595,32 @@ def populate_term(
         row = student_rows[student_key(student["Full Name"], student.get("ID"))]
         for key, column in identities.items():
             target.cell(row, column).value = student.get(key, "")
+
+    attendance_columns = target_attendance_columns(target)
+    attendance_values = attendance_values or {}
+    total_days = [
+        values.get("total_days")
+        for values in attendance_values.values()
+        if values.get("total_days") is not None
+    ]
+    shared_total_days = (
+        total_days[0]
+        if len(attendance_values) == len(students)
+        and len(total_days) == len(students)
+        and all(value == total_days[0] for value in total_days)
+        else None
+    )
+    # The approved templates use row 12 as the shared school-day input and
+    # formulas below it mirror that value. When data is incomplete or varies
+    # by student, write each student's total directly into their row instead.
+    target.cell(12, attendance_columns["total_days"]).value = shared_total_days
+    for index in range(len(students)):
+        row = start + index
+        values = attendance_values.get(index)
+        if shared_total_days is None:
+            target.cell(row, attendance_columns["total_days"]).value = values.get("total_days") if values else None
+        for field in ("excused", "unexcused", "tardy"):
+            target.cell(row, attendance_columns[field]).value = values.get(field) if values else None
 
     targets = target_columns(target)
     target_outcomes = target_outcome_columns(target)
@@ -473,7 +659,7 @@ def populate_term(
     return transferred, list(dict.fromkeys(warnings))
 
 
-def process_early_years(uploads, grade: str, term: str) -> dict[str, Any]:
+def process_early_years(uploads, grade: str, term: str, attendance_upload=None) -> dict[str, Any]:
     grade = (grade or "").upper().strip()
     term = (term or "").upper().strip()
     profile = PROFILES.get(grade)
@@ -485,17 +671,25 @@ def process_early_years(uploads, grade: str, term: str) -> dict[str, Any]:
         raise ProcessingError("Choose one or more legacy .xls E-Progress workbooks.")
     if any(not is_legacy_xls(upload) for upload in uploads):
         raise ProcessingError("Every selected Early Years E-Progress file must be a valid legacy .xls workbook.")
+    if attendance_upload is not None and not attendance_upload.name.lower().endswith(".xlsx"):
+        raise ProcessingError("Attendance file must be an .xlsx workbook.")
 
     job_id = uuid.uuid4().hex
     job_dir = Path(settings.MLCIS_JOB_DIR) / job_id
     job_dir.mkdir(parents=True, exist_ok=False)
     source_paths: list[Path] = []
+    attendance_path = None
     for index, upload in enumerate(uploads, start=1):
         source_path = job_dir / f"e-progress-{index}.xls"
         with source_path.open("wb+") as destination:
             for chunk in upload.chunks():
                 destination.write(chunk)
         source_paths.append(source_path)
+    if attendance_upload is not None:
+        attendance_path = job_dir / "attendance.xlsx"
+        with attendance_path.open("wb+") as destination:
+            for chunk in attendance_upload.chunks():
+                destination.write(chunk)
     try:
         students: list[dict[str, object]] | None = None
         subject_data: dict[str, dict[str, dict[tuple[str, str, str], object]]] = {}
@@ -545,13 +739,21 @@ def process_early_years(uploads, grade: str, term: str) -> dict[str, Any]:
             raise ProcessingError("No students were found in the selected E-Progress workbooks.")
         if not subject_data:
             raise ProcessingError(f"No expected {grade} subject sheets were found in the selected files.")
+        attendance_values: dict[int, dict[str, object]] = {}
+        if attendance_path is not None:
+            attendance_values, attendance_warnings = read_attendance_workbook(attendance_path, students)
+            warnings.extend(attendance_warnings)
+        else:
+            warnings.append("No attendance workbook uploaded; attendance values were left blank in the Score System.")
         template = Path(settings.BASE_DIR) / profile.template
         if not template.exists():
             raise ProcessingError(f"Approved {grade} Score System template is not configured.")
         converted = convert_xls_template(template, job_dir)
         output = job_dir / f"{grade}_{term}_Score_System.xlsx"
         workbook = load_workbook(converted, data_only=False)
-        transferred, populate_warnings = populate_term(workbook, term, students, subject_data, profile)
+        transferred, populate_warnings = populate_term(
+            workbook, term, students, subject_data, profile, attendance_values
+        )
         warnings.extend(populate_warnings)
         workbook.calculation.fullCalcOnLoad = True
         workbook.calculation.forceFullCalc = True
@@ -561,6 +763,8 @@ def process_early_years(uploads, grade: str, term: str) -> dict[str, Any]:
     finally:
         for source_path in source_paths:
             source_path.unlink(missing_ok=True)
+        if attendance_path is not None:
+            attendance_path.unlink(missing_ok=True)
 
     return {
         "job_id": job_id,
@@ -568,6 +772,7 @@ def process_early_years(uploads, grade: str, term: str) -> dict[str, Any]:
         "term": term,
         "student_count": len(students),
         "fields_transferred": transferred,
+        "attendance_students": len(attendance_values),
         "subjects": [subject for subject in profile.subjects if subject in subject_data],
         "warnings": [
             "Early Years is a separate K1-K3 workflow. No E-Gradebook data or templates were used.",

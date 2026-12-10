@@ -16,6 +16,7 @@ from pathlib import Path
 
 from django.conf import settings
 from openpyxl import load_workbook
+from openpyxl.utils import column_index_from_string
 
 from .early_years import PROFILES, target_term_sheet_name, normalize
 from .services import ProcessingError, safe_filename, pdf_report_font_archive
@@ -99,10 +100,6 @@ PDF_REGIONS = {
 GRADE_SCALE = ((9, "A"), (8, "B"), (7, "C"), (6, "D"), (5, "E"), (0, "F"))
 
 
-def _excel_value(sheet, row: int, column: str):
-    return sheet[f"{column}{row}"].value
-
-
 def _grade_letter(value):
     """Format numeric outcome scores using the scale printed on the K cards."""
     if value in (None, ""):
@@ -131,9 +128,10 @@ def _score_students(workbook_path: Path, grade: str) -> tuple[list[dict], object
             raise ProcessingError("The uploaded Score System has no Term 1 Score sheet.") from error
         sheet = workbook[sheet_name]
         columns = {}
-        for col in range(1, sheet.max_column + 1):
-            for row in (9, 10, 11):
-                label = normalize(sheet.cell(row, col).value)
+        header_rows = list(sheet.iter_rows(min_row=9, max_row=11, values_only=True))
+        for col in range(sheet.max_column):
+            for row_values in header_rows:
+                label = normalize(row_values[col] if col < len(row_values) else None)
                 if label in {"fullname", "fullnameinenglish"}:
                     columns["name"] = col
                 elif label in {"fullnameinkhmer", "khmername"}:
@@ -149,28 +147,50 @@ def _score_students(workbook_path: Path, grade: str) -> tuple[list[dict], object
         if not {"name", "id"}.issubset(columns):
             raise ProcessingError("Could not locate student name and ID columns in the uploaded Score System.")
         class_label = ""
-        for row in range(1, min(9, sheet.max_row) + 1):
-            for column in range(1, min(12, sheet.max_column) + 1):
-                candidate = str(sheet.cell(row, column).value or "").strip()
+        top_rows = sheet.iter_rows(
+            min_row=1, max_row=min(9, sheet.max_row),
+            min_col=1, max_col=min(12, sheet.max_column), values_only=True,
+        )
+        for row_values in top_rows:
+            for candidate_value in row_values:
+                candidate = str(candidate_value or "").strip()
                 if re.fullmatch(rf"{grade}\s*[-–]\s*[A-Z0-9]+", candidate, re.IGNORECASE):
                     class_label = candidate.replace(" ", "")
                     break
             if class_label:
                 break
         students = []
-        for row in range(13, sheet.max_row + 1):
-            name = sheet.cell(row, columns["name"]).value
+        outcome_columns = {
+            subject: [column_index_from_string(column) - 1 for column in score_columns]
+            for subject, score_columns in SCORE_LAYOUTS[grade].items()
+            if subject not in {"personal", "attendance", "averages", "summary"}
+        }
+        personal_columns = [column_index_from_string(column) - 1 for column in SCORE_LAYOUTS[grade]["personal"]]
+        average_columns = {
+            subject: column_index_from_string(column) - 1
+            for subject, column in SCORE_LAYOUTS[grade]["averages"].items()
+        }
+        attendance_columns = [column_index_from_string(column) - 1 for column in SCORE_LAYOUTS[grade]["attendance"]]
+        summary_columns = [column_index_from_string(column) - 1 for column in SCORE_LAYOUTS[grade]["summary"]]
+
+        def value_at(row_values, column_index):
+            return row_values[column_index] if column_index < len(row_values) else None
+
+        for row, row_values in enumerate(
+            sheet.iter_rows(min_row=13, max_row=sheet.max_row, values_only=True), start=13
+        ):
+            name = value_at(row_values, columns["name"])
             if not str(name or "").strip():
                 continue
             student = {
                 "row": row,
                 "name": str(name).strip(),
-                "khmer_name": sheet.cell(row, columns["khmer_name"]).value if "khmer_name" in columns else "",
-                "id": sheet.cell(row, columns["id"]).value,
-                "sex": sheet.cell(row, columns["sex"]).value if "sex" in columns else "",
-                "group": sheet.cell(row, columns["group"]).value if "group" in columns else "",
+                "khmer_name": value_at(row_values, columns["khmer_name"]) if "khmer_name" in columns else "",
+                "id": value_at(row_values, columns["id"]),
+                "sex": value_at(row_values, columns["sex"]) if "sex" in columns else "",
+                "group": value_at(row_values, columns["group"]) if "group" in columns else "",
                 "grade_label": class_label or grade,
-                "ref": sheet.cell(row, columns["ref"]).value if "ref" in columns else len(students) + 1,
+                "ref": value_at(row_values, columns["ref"]) if "ref" in columns else len(students) + 1,
                 "outcomes": {}, "averages": {}, "attendance": [], "summary": [],
             }
             sex_key = str(student["sex"] or "").strip().casefold()
@@ -178,23 +198,20 @@ def _score_students(workbook_path: Path, grade: str) -> tuple[list[dict], object
                 student["sex"] = "M"
             elif sex_key in {"ស", "ស្រី", "female", "f"}:
                 student["sex"] = "F"
-            for subject, score_columns in SCORE_LAYOUTS[grade].items():
-                if subject in {"personal", "attendance", "averages", "summary"}:
-                    continue
-                student["outcomes"][subject] = [_excel_value(sheet, row, col) for col in score_columns]
-            student["personal"] = [_excel_value(sheet, row, col) for col in SCORE_LAYOUTS[grade]["personal"]]
+            for subject, score_columns in outcome_columns.items():
+                student["outcomes"][subject] = [value_at(row_values, column) for column in score_columns]
+            student["personal"] = [value_at(row_values, column) for column in personal_columns]
             student["averages"] = {
-                subject: _excel_value(sheet, row, col)
-                for subject, col in SCORE_LAYOUTS[grade]["averages"].items()
+                subject: value_at(row_values, column)
+                for subject, column in average_columns.items()
             }
-            student["attendance"] = [_excel_value(sheet, row, col) for col in SCORE_LAYOUTS[grade]["attendance"]]
-            student["summary"] = [_excel_value(sheet, row, col) for col in SCORE_LAYOUTS[grade]["summary"]]
+            student["attendance"] = [value_at(row_values, column) for column in attendance_columns]
+            student["summary"] = [value_at(row_values, column) for column in summary_columns]
             students.append(student)
         if not students:
             raise ProcessingError("No students were found in the Term 1 Score System.")
         # Excel formula caches must be present because the report flow reads
         # only saved values and intentionally does not recalculate formulas.
-        summary_col = SCORE_LAYOUTS[grade]["summary"][0]
         if all(student["summary"][0] in (None, "") for student in students):
             raise ProcessingError("The Score System has no saved summary results. Open it in Excel, recalculate and save, then upload it again.")
         return students, workbook, sheet
