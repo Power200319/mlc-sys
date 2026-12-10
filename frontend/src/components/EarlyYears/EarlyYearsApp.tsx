@@ -24,7 +24,38 @@ export const EarlyYearsApp = ({ onSwitch }: { onSwitch: () => void }) => {
   const [reportBusy, setReportBusy] = useState(false)
   const [reportError, setReportError] = useState('')
   const [reportResult, setReportResult] = useState<ReportResult | null>(null)
+  const [downloading, setDownloading] = useState(false)
   const apiBase = import.meta.env.VITE_API_BASE_URL || ''
+
+  const downloadFile = async (path: string, filename: string, setDownloadError: (message: string) => void) => {
+    setDownloading(true)
+    setDownloadError('')
+    try {
+      const response = await fetch(`${apiBase}${path}`)
+      if (!response.ok) {
+        let message = `Download failed (${response.status}).`
+        try {
+          const payload = await response.json()
+          if (payload.error) message = payload.error
+        } catch {}
+        throw new Error(message)
+      }
+      const file = await response.blob()
+      const objectUrl = URL.createObjectURL(file)
+      const link = document.createElement('a')
+      link.href = objectUrl
+      link.download = filename
+      link.style.display = 'none'
+      document.body.appendChild(link)
+      link.click()
+      link.remove()
+      window.setTimeout(() => URL.revokeObjectURL(objectUrl), 60_000)
+    } catch (reason) {
+      setDownloadError(reason instanceof Error ? reason.message : 'Download failed. Please try again.')
+    } finally {
+      setDownloading(false)
+    }
+  }
 
   useEffect(() => {
     fetch(`${apiBase}/api/early-years/profiles/`).then(async response => {
@@ -95,7 +126,7 @@ export const EarlyYearsApp = ({ onSwitch }: { onSwitch: () => void }) => {
       {files.length > 0 && <ul className="ey-file-list">{files.map(file => <li key={`${file.name}-${file.size}`}><span>{file.name}</span><button type="button" onClick={() => removeFile(file)} disabled={busy} aria-label={`Remove ${file.name}`}>×</button></li>)}</ul>}
       {error && <Alert type="error" message={error}/>} 
       <Button onClick={submit} disabled={!files.length || busy} className="ey-action">{busy ? 'Converting and importing…' : `Create ${term.replace('T', 'Term ')} Score System`}</Button>
-      {result && <div className="ey-result"><h3>Import complete</h3><p>{result.student_count} students · {result.fields_transferred} verified outcome values transferred</p><a className="ey-download" href={`${apiBase}${result.output.download}`}>Download {result.output.filename}</a><h4>Notes</h4><ul>{result.warnings.map((note, index) => <li key={index}>{note}</li>)}</ul></div>}
+      {result && <div className="ey-result"><h3>Import complete</h3><p>{result.student_count} students · {result.fields_transferred} verified outcome values transferred</p><button type="button" className="ey-download" disabled={downloading} onClick={() => void downloadFile(result.output.download, result.output.filename, setError)}>{downloading ? 'Downloading…' : `Download ${result.output.filename}`}</button><h4>Notes</h4><ul>{result.warnings.map((note, index) => <li key={index}>{note}</li>)}</ul></div>}
       <div className="ey-report-flow">
         <div className="ey-heading"><span>ជំហានបន្ទាប់</span><h2>បង្កើត Report Card ពី Score System</h2><p>បន្ទាប់ពីបានបញ្ចូលពិន្ទុក្នុង Score System និង Save ក្នុង Excel រួច សូម upload file នេះដើម្បីបង្កើតកាត។</p></div>
         <div className="ey-controls">
@@ -106,7 +137,7 @@ export const EarlyYearsApp = ({ onSwitch }: { onSwitch: () => void }) => {
         <p className="ey-report-note">ពិន្ទុ មធ្យមភាគ និងវត្តមានអានពីតម្លៃដែលបាន Save ក្នុង Score System; workbook មិនត្រូវបាន Recalculate ឬកែប្រែទេ។ Letter Grade តាមពិន្ទុនីមួយៗត្រូវបាន map តាម grading scale លើកាត។ បើលទ្ធផលរូបមន្តទទេ សូមបើកក្នុង Excel, Recalculate និង Save ជាមុន។ Template កាតបច្ចុប្បន្នគាំទ្រ Term 1។</p>
         {reportError && <Alert type="error" message={reportError} />}
         <Button onClick={generateReports} disabled={!scoreFile || reportBusy} className="ey-action">{reportBusy ? 'កំពុងបង្កើត Report Card…' : 'បង្កើត Report Card ពី Score System'}</Button>
-        {reportResult && <div className="ey-result"><h3>បង្កើតកាតបានរួចរាល់</h3><p>{reportResult.grade} · {reportResult.student_count} នាក់ · Term 1</p><a className="ey-download" href={`${apiBase}${reportResult.output.download}`}>Download {reportResult.output.filename}</a><p>{reportResult.note}</p></div>}
+        {reportResult && <div className="ey-result"><h3>បង្កើតកាតបានរួចរាល់</h3><p>{reportResult.grade} · {reportResult.student_count} នាក់ · Term 1</p><button type="button" className="ey-download" disabled={downloading} onClick={() => void downloadFile(reportResult.output.download, reportResult.output.filename, setReportError)}>{downloading ? 'កំពុងទាញយក…' : `Download ${reportResult.output.filename}`}</button><p>{reportResult.note}</p></div>}
       </div>
     </section></main>
     <Footer />
