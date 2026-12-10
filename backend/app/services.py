@@ -587,7 +587,7 @@ def populate_scoring_template(
         quarter_sheet = workbook[config.period_sheets[period]]
         comment_sheet = workbook[config.comment_sheets[period]]
         if class_label:
-            # Keep the source class section (for example 1A/2B) on every
+            # Keep the E-Gradebook SETTINGS!F17 class label (for example 1A/2B/3C) on every
             # quarter sheet; report generation reads the selected quarter's C9.
             for sheet_name in config.period_sheets.values():
                 workbook[sheet_name]["C9"] = class_label
@@ -2198,15 +2198,15 @@ def build_report_uploads_from_scoring_workbook(
             raise ProcessingError(f"The scoring workbook is missing the {sheet_name} sheet.")
         sheet = workbook[sheet_name]
         grade_label = str(grade)
-        # Scoring sheets identify the class/section in C9 (for example, 8A).
+        # Scoring sheets identify the class/section in C9 (for example, 8A or 8C).
         # Carry that section onto the card instead of printing only the
         # numeric grade selected in the upload form.
         class_header = str(sheet["C9"].value or "").strip()
         # A copied scoring template can retain a stale numeric grade in C9
         # (for example, "4A" in a workbook uploaded for Grade 8). The chosen
-        # grade is authoritative; reuse only the A/B section from that header.
+        # grade is authoritative; reuse only the A/B/C section from that header.
         section_match = re.fullmatch(
-            r"\s*(?:grade\s*)?\d*\s*[- ]?\s*([A-B])\s*",
+            r"\s*(?:grade\s*)?\d*\s*[- ]?\s*([A-C])\s*",
             class_header,
             re.IGNORECASE,
         )
@@ -2816,7 +2816,7 @@ def output_filename(grade: int = 6) -> str:
 def report_class_label(uploads: list[SubjectUpload], grade: int) -> str:
     if uploads and uploads[0].students:
         label = str(uploads[0].students[0].card_fields.get("GRADE_LABEL", "") or "").strip()
-        match = re.fullmatch(r"(?:grade\s*)?\d*\s*[- ]?\s*([A-B])", label, re.IGNORECASE)
+        match = re.fullmatch(r"(?:grade\s*)?\d*\s*[- ]?\s*([A-C])", label, re.IGNORECASE)
         if match:
             return f"{grade}{match.group(1).upper()}"
     return str(grade)
@@ -2824,7 +2824,7 @@ def report_class_label(uploads: list[SubjectUpload], grade: int) -> str:
 
 def scoring_download_filename(grade: int, class_label: str = "") -> str:
     config = load_grade_config(grade)
-    section = re.fullmatch(r"(?:grade\s*)?\d*\s*[- ]?\s*([A-B])", str(class_label or ""), re.IGNORECASE)
+    section = re.fullmatch(r"(?:grade\s*)?\d*\s*[- ]?\s*([A-C])", str(class_label or ""), re.IGNORECASE)
     label = f"{grade}{section.group(1).upper()}" if section else str(grade)
     extension = Path(config.scoring_template).suffix or ".xlsm"
     return f"G{label} Scoring System Final 2026-2027-MLCIS{extension}"
@@ -2832,7 +2832,7 @@ def scoring_download_filename(grade: int, class_label: str = "") -> str:
 
 def reports_filename(grade: int = 6, class_label: str = "") -> str:
     config = load_grade_config(grade)
-    section = re.fullmatch(r"(?:grade\s*)?\d*\s*[- ]?\s*([A-B])", str(class_label or ""), re.IGNORECASE)
+    section = re.fullmatch(r"(?:grade\s*)?\d*\s*[- ]?\s*([A-C])", str(class_label or ""), re.IGNORECASE)
     label = f"{config.grade}{section.group(1).upper()}" if section else str(config.grade)
     return f"Report Card G{label}.zip"
 
