@@ -77,6 +77,21 @@ def normalize(value: object) -> str:
     return "".join(char for char in str(value or "").casefold() if char.isalnum())
 
 
+OUTCOME_HEADER_ALIASES = {
+    # The K3 score template shortens these two Personal Care outcomes compared
+    # with the teacher's E-Progress headers. Keep the source/target wording
+    # difference explicit so no other similar-looking outcome is guessed.
+    normalize("Going to the bathroom by myself"): normalize("Going to the bathroom myself"),
+    normalize("Taking care of personal belonging (bags, books, pens, clothes)"):
+        normalize("Taking care of personal belonging (bags, book, pen)"),
+}
+
+
+def canonical_outcome(value: object) -> str:
+    key = normalize(value)
+    return OUTCOME_HEADER_ALIASES.get(key, key)
+
+
 def display_value(value: object) -> object:
     if isinstance(value, float) and value.is_integer():
         return int(value)
@@ -338,7 +353,7 @@ def target_outcome_columns(sheet) -> dict[str, list[int]]:
         # is therefore the most specific available label.
         outcome = next((label for label in reversed(_header_rows_xlsx(sheet, column - 1)) if label), "")
         if outcome:
-            grouped.setdefault(outcome, []).append(column)
+            grouped.setdefault(canonical_outcome(outcome), []).append(column)
     return grouped
 
 
@@ -441,7 +456,7 @@ def populate_term(
                 used_fallback = False
                 if len(destination) != 1:
                     for source_outcome in outcome_header_candidates(header):
-                        candidates = target_outcomes.get(source_outcome, [])
+                        candidates = target_outcomes.get(canonical_outcome(source_outcome), [])
                         if len(candidates) == 1:
                             destination = candidates
                             used_fallback = True
