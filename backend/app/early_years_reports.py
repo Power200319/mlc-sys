@@ -525,7 +525,7 @@ def _make_student_pdf(template_path: Path, output_path: Path, student: dict, gra
                     attendance_cell_bounds = {
                         "K1": (209.9, 289.4),
                         "K2": (258.0, 296.8),
-                        "K3": (253.2, 306.4),
+                        "K3": (253.2, 290.6),
                     }
                 else:
                     # A4 PL/CAR/GPP/PPT artwork keeps the original value lane.
@@ -546,7 +546,9 @@ def _make_student_pdf(template_path: Path, output_path: Path, student: dict, gra
                 "Total School Days", "Excused Absences", "Unexcused Absence", "Times Tardy",
             ))
             number_format = "g" if is_attendance_count else "2f"
-            presence_baseline_offset = -2.0 if "Overall Presence" in line and branch != "PL" else 0
+            presence_baseline_offset = 0
+            if "Overall Presence" in line and branch != "PL":
+                presence_baseline_offset = -2.0
             _replace_cell(page, cell, values[0], font_path=latin_font, number_format=number_format, baseline_offset=presence_baseline_offset)
 
         # K2 keeps its preprinted reference field and receives the student's
