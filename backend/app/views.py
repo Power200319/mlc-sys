@@ -189,7 +189,7 @@ def generate_early_years_reports(request):
             request.FILES.get("scoring_workbook"),
             request.POST.get("grade", ""),
             request.POST.get("academic_year", ""),
-            request.POST.get("branch", "PL"),
+            request.POST.get("branch", ""),
         )
         return JsonResponse(result, status=201)
     except ProcessingError as error:

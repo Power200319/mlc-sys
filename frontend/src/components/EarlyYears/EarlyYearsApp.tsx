@@ -9,7 +9,7 @@ type EarlyYearsResult = {
   grade: string; term: string; student_count: number; fields_transferred: number; attendance_students?: number; subjects: string[]; warnings: string[]
   output: { available: boolean; filename: string; download: string }
 }
-type ReportResult = { grade: string; branch: string; term: string; student_count: number; note: string; output: { filename: string; download: string } }
+type ReportResult = { grade: string; branch: string; template: string; term: string; student_count: number; note: string; output: { filename: string; download: string } }
 
 export const EarlyYearsApp = ({ onSwitch }: { onSwitch: () => void }) => {
   const [profiles, setProfiles] = useState<Profile[]>([])
@@ -156,7 +156,7 @@ export const EarlyYearsApp = ({ onSwitch }: { onSwitch: () => void }) => {
         <p className="ey-report-note">ពិន្ទុ មធ្យមភាគ និងវត្តមានអានពីតម្លៃដែលបាន Save ក្នុង Score System; workbook មិនត្រូវបាន Recalculate ឬកែប្រែទេ។ Letter Grade តាមពិន្ទុនីមួយៗត្រូវបាន map តាម grading scale លើកាត។ បើលទ្ធផលរូបមន្តទទេ សូមបើកក្នុង Excel, Recalculate និង Save ជាមុន។ Template កាតបច្ចុប្បន្នគាំទ្រ Term 1។</p>
         {reportError && <Alert type="error" message={reportError} />}
         <Button onClick={generateReports} disabled={!scoreFile || reportBusy} className="ey-action">{reportBusy ? 'កំពុងបង្កើត Report Card…' : 'បង្កើត Report Card ពី Score System'}</Button>
-        {reportResult && <div className="ey-result"><h3>បង្កើតកាតបានរួចរាល់</h3><p>{reportResult.grade}{reportResult.branch ? ` · ${reportResult.branch}` : ''} · {reportResult.student_count} នាក់ · Term 1</p><button type="button" className="ey-download" disabled={downloading} onClick={() => void downloadFile(reportResult.output.download, reportResult.output.filename, setReportError)}>{downloading ? 'កំពុងទាញយក…' : `Download ${reportResult.output.filename}`}</button><p>{reportResult.note}</p></div>}
+        {reportResult && <div className="ey-result"><h3>បង្កើតកាតបានរួចរាល់</h3><p>{reportResult.grade} · Branch {reportResult.branch} · Template {reportResult.template} · {reportResult.student_count} នាក់ · Term 1</p><button type="button" className="ey-download" disabled={downloading} onClick={() => void downloadFile(reportResult.output.download, reportResult.output.filename, setReportError)}>{downloading ? 'កំពុងទាញយក…' : `Download ${reportResult.output.filename}`}</button><p>{reportResult.note}</p></div>}
       </div>
     </section></main>
     <Footer />

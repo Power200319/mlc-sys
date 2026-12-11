@@ -99,6 +99,15 @@ PDF_REGIONS = {
 }
 GRADE_SCALE = ((9, "A"), (8, "B"), (7, "C"), (6, "D"), (5, "E"), (0, "F"))
 
+REPORT_CARD_TEMPLATES = {
+    "PL": "report-card-term1.pdf",
+    "BMC": "report-card-term1-bmc.pdf",
+    "CAR": "report-card-term1-car.pdf",
+    "CKD": "report-card-term1-ckd.pdf",
+    "GPP": "report-card-term1-gpp.pdf",
+    "PPT": "report-card-term1-ppt.pdf",
+}
+
 # Header field boxes measured from the new branch PDFs. K1 and K3 share one
 # layout across the five supplied branches. K2 has letter-size and A4 versions.
 BRANCH_HEADER_LAYOUTS = {
@@ -634,8 +643,8 @@ def generate_early_years_report_cards(upload, grade: str, academic_year: str, br
     grade = (grade or "").strip().upper()
     if grade not in PROFILES:
         raise ProcessingError("Choose K1, K2, or K3.")
-    branch = (branch or "PL").strip().upper()
-    if branch not in {"PL", "BMC", "CAR", "CKD", "GPP", "PPT"}:
+    branch = (branch or "").strip().upper()
+    if branch not in REPORT_CARD_TEMPLATES:
         raise ProcessingError("Choose a supported report-card branch.")
     if not academic_year.strip():
         raise ProcessingError("Enter the Academic Year for the report cards.")
@@ -651,7 +660,7 @@ def generate_early_years_report_cards(upload, grade: str, academic_year: str, br
     workbook = None
     try:
         students, workbook, sheet = _score_students(source_path, grade)
-        template_name = "report-card-term1.pdf" if branch == "PL" else f"report-card-term1-{branch.lower()}.pdf"
+        template_name = REPORT_CARD_TEMPLATES[branch]
         template_path = Path(settings.BASE_DIR) / f"templates/early-years/{grade.lower()}/{template_name}"
         if not template_path.is_file():
             raise ProcessingError(f"The approved {grade} Term 1 report-card PDF is not configured.")
@@ -672,6 +681,7 @@ def generate_early_years_report_cards(upload, grade: str, academic_year: str, br
             "job_id": job_id,
             "grade": grade,
             "branch": branch,
+            "template": template_name,
             "term": "T1",
             "student_count": len(students),
             "output": {"filename": archive.name, "download": f"/api/early-years/reports/download/{job_id}/"},
