@@ -108,9 +108,19 @@ REPORT_CARD_TEMPLATES = {
     "PPT": "report-card-term1-ppt.pdf",
 }
 
-# Header field boxes measured from the new branch PDFs. K1 and K3 share one
-# layout across the five supplied branches. K2 has letter-size and A4 versions.
+# Header field boxes measured from the branch PDFs. K1 CAR has an A4 artwork
+# variant; K2 also has both letter-size and A4 layouts.
 BRANCH_HEADER_LAYOUTS = {
+    "K1-a4": {
+        "fields": {
+            "km_year": (0, (70, 171, 125, 187)), "km_name": (0, (70, 189, 190, 204)), "km_id": (0, (70, 206, 125, 221)),
+            "year": (0, (348, 172, 401, 188)), "name": (0, (347, 190, 495, 205)), "id": (0, (349, 207, 400, 221)),
+            "grade": (0, (530, 172, 562, 188)), "group": (0, (531, 190, 550, 205)), "sex": (0, (530, 207, 544, 221)),
+        },
+        "baselines": {"km_year": 183.4, "km_name": None, "km_id": 217.1, "year": 183.8, "name": 200.7, "id": 217.5, "grade": 183.8, "group": 200.7, "sex": 217.5},
+        "text_x": {"km_year": 72.4, "km_name": 72.4, "km_id": 72.4, "year": 350.4, "name": 351.0, "id": 351.0, "grade": 532.1, "group": 533.3, "sex": 532.8},
+        "offsets": {},
+    },
     "K1": {
         "fields": {
             "km_year": (0, (91, 157, 175, 178)), "km_name": (0, (91, 173, 180, 195)), "km_id": (0, (91, 190, 175, 211)),
@@ -576,9 +586,11 @@ def _make_student_pdf(template_path: Path, output_path: Path, student: dict, gra
     }
     branch_header_layout = None
     if branch != "PL":
-        layout_key = "K2-letter" if grade == "K2" else grade
-        if grade == "K2" and document[0].rect.height > 800:
-            layout_key = "K2-a4"
+        layout_key = grade
+        if document[0].rect.height > 800 and grade in {"K1", "K2"}:
+            layout_key = f"{grade}-a4"
+        elif grade == "K2":
+            layout_key = "K2-letter"
         layout = BRANCH_HEADER_LAYOUTS[layout_key]
         branch_header_layout = layout
         header_fields = layout["fields"]
