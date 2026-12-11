@@ -119,7 +119,10 @@ BRANCH_HEADER_LAYOUTS = {
         },
         "baselines": {"km_year": 183.4, "km_name": None, "km_id": 217.1, "year": 183.8, "name": 200.7, "id": 217.5, "grade": 183.8, "group": 200.7, "sex": 217.5},
         "text_x": {"km_year": 72.4, "km_name": 72.4, "km_id": 72.4, "year": 350.4, "name": 351.0, "id": 351.0, "grade": 532.1, "group": 533.3, "sex": 532.8},
-        "offsets": {},
+        # Match this artwork's 9 pt Khmer metadata labels. The HTML font's
+        # glyph box begins above its layout box, so offset it onto the row.
+        "offsets": {"km_name": 2.5},
+        "khmer_name_font_size": 9,
     },
     "K1": {
         "fields": {
@@ -129,7 +132,10 @@ BRANCH_HEADER_LAYOUTS = {
         },
         "baselines": {"km_year": 173.0, "km_name": 0, "km_id": 204.6, "year": 174.5, "name": 190.5, "id": 206.5, "grade": 174.5, "group": 190.5, "sex": 206.5},
         "text_x": {"km_year": 94, "km_name": 94, "km_id": 94, "year": 356, "name": 356, "id": 356, "grade": 526, "group": 528, "sex": 527},
-        "offsets": {"km_name": 2.8},
+        # K1 letter-size Khmer labels are 8.46 pt. insert_htmlbox places the
+        # glyphs ~2.7 pt above its box, so move the name down onto its row.
+        "offsets": {"km_name": 7.1},
+        "khmer_name_font_size": 8.46,
     },
     "K2-letter": {
         "fields": {
@@ -139,7 +145,8 @@ BRANCH_HEADER_LAYOUTS = {
         },
         "baselines": {"km_year": 194.3, "km_name": 0, "km_id": 228.6, "year": 196.5, "name": 213.5, "id": 230.5, "grade": 196.5, "group": 213.5, "sex": 230.5},
         "text_x": {"km_year": 98, "km_name": 98, "km_id": 94, "year": 361, "name": 362, "id": 364, "grade": 528, "group": 529, "sex": 529},
-        "offsets": {"km_name": 2},
+        "offsets": {"km_name": 5.5},
+        "khmer_name_font_size": 9.42,
     },
     "K2-a4": {
         "fields": {
@@ -149,7 +156,8 @@ BRANCH_HEADER_LAYOUTS = {
         },
         "baselines": {"km_year": 206.1, "km_name": 0, "km_id": 242.5, "year": 207.5, "name": 224.5, "id": 241.5, "grade": 207.5, "group": 224.5, "sex": 241.5},
         "text_x": {"km_year": 77, "km_name": 76, "km_id": 72, "year": 356, "name": 357, "id": 359, "grade": 534, "group": 535, "sex": 534},
-        "offsets": {"km_name": 2},
+        "offsets": {"km_name": 5.1},
+        "khmer_name_font_size": 9.42,
     },
     "K3": {
         "fields": {
@@ -159,7 +167,8 @@ BRANCH_HEADER_LAYOUTS = {
         },
         "baselines": {"km_year": 183.9, "km_name": 0, "km_id": 217.4, "year": 184.5, "name": 201.5, "id": 218.5, "grade": 184.5, "group": 201.5, "sex": 218.5},
         "text_x": {"km_year": 94, "km_name": 94, "km_id": 94, "year": 356, "name": 355, "id": 354, "grade": 520, "group": 521, "sex": 521},
-        "offsets": {"km_name": 1.1},
+        "offsets": {"km_name": 5.8},
+        "khmer_name_font_size": 8.46,
     },
 }
 
@@ -284,7 +293,7 @@ def _score_students(workbook_path: Path, grade: str) -> tuple[list[dict], object
         raise
 
 
-def _pdf_layout(template_path: Path, grade: str):
+def _pdf_layout(template_path: Path, grade: str, *, preserve_template_columns: bool = False):
     import fitz
 
     doc = fitz.open(template_path)
@@ -295,10 +304,12 @@ def _pdf_layout(template_path: Path, grade: str):
     def position_for(page, page_no, word, column_bounds=None):
         rect = fitz.Rect(word[:4])
         if column_bounds:
-            # The PDF word box is only the width of the template's sample
-            # value. Use the full printed column so wider values such as
-            # ``10.00`` receive the same font size as ``9.00``.
-            rect.x0, rect.x1 = column_bounds
+            # Use a full-column-sized box so wider values such as ``10.00``
+            # fit, but branch artwork may place its sample at a different
+            # horizontal center than PL. Keep that center for non-PL templates.
+            box_width = column_bounds[1] - column_bounds[0]
+            center = (word[0] + word[2]) / 2 if preserve_template_columns else sum(column_bounds) / 2
+            rect.x0, rect.x1 = center - box_width / 2, center + box_width / 2
         color = (0, 0, 0)
         best_overlap = 0
         if page_no not in span_cache:
@@ -393,7 +404,7 @@ def _insert_text(page, rect, text, *, font="cardserif", fontfile=None, size=9, a
         page.insert_text((x, baseline if baseline is not None else box.y1 - 1.2), str(text), fontname=font, fontsize=size, color=color, overlay=True)
 
 
-def _replace_cell(page, position, value, *, letter=False, font_name="cardserif", font_path=None, archive=None, khmer=False, number_format="2f"):
+def _replace_cell(page, position, value, *, letter=False, font_name="cardserif", font_path=None, archive=None, khmer=False, number_format="2f", baseline_offset=0):
     import fitz
     rect = position["rect"]
     color = position.get("color")
@@ -409,7 +420,7 @@ def _replace_cell(page, position, value, *, letter=False, font_name="cardserif",
         text = f"{float(value):.2f}" if number_format == "2f" else f"{float(value):g}"
     else:
         text = str(value)
-    _insert_text(page, rect, text, font=font_name, fontfile=font_path, size=max(7, min(10, rect.height * 0.9)), align=1, color=color, archive=archive, khmer=khmer)
+    _insert_text(page, rect, text, font=font_name, fontfile=font_path, size=max(7, min(10, rect.height * 0.9)), align=1, color=color, archive=archive, khmer=khmer, baseline=rect.y1 - 1.2 + baseline_offset)
 
 
 def _pdf_text_color(page, rect):
@@ -508,11 +519,21 @@ def _make_student_pdf(template_path: Path, output_path: Path, student: dict, gra
                 # Use each template's full attendance value cell. The sample
                 # percentage word box is too narrow, so longer values shrink
                 # far below the surrounding text size.
-                attendance_cell_bounds = {
-                    "K1": (195.38, 280.0),
-                    "K2": (247.38, 287.88),
-                    "K3": (241.62, 282.0),
-                }
+                if page.rect.width > 600:
+                    # Letter-size branch artwork uses a shifted attendance
+                    # value column compared with PL's A4 layout.
+                    attendance_cell_bounds = {
+                        "K1": (209.9, 289.4),
+                        "K2": (258.0, 296.8),
+                        "K3": (253.2, 306.4),
+                    }
+                else:
+                    # A4 PL/CAR/GPP/PPT artwork keeps the original value lane.
+                    attendance_cell_bounds = {
+                        "K1": (195.6, 280.1),
+                        "K2": (246.8, 287.3),
+                        "K3": (241.7, 282.2),
+                    }
                 value_rect.x0, value_rect.x1 = attendance_cell_bounds[grade]
             cell = {"page": page.number, "rect": value_rect}
             # Redact the template's example value even when the corresponding
@@ -525,7 +546,8 @@ def _make_student_pdf(template_path: Path, output_path: Path, student: dict, gra
                 "Total School Days", "Excused Absences", "Unexcused Absence", "Times Tardy",
             ))
             number_format = "g" if is_attendance_count else "2f"
-            _replace_cell(page, cell, values[0], font_path=latin_font, number_format=number_format)
+            presence_baseline_offset = -2.0 if "Overall Presence" in line and branch != "PL" else 0
+            _replace_cell(page, cell, values[0], font_path=latin_font, number_format=number_format, baseline_offset=presence_baseline_offset)
 
         # K2 keeps its preprinted reference field and receives the student's
         # sequence. The K3 card has no reference field, so remove the sample
@@ -627,6 +649,8 @@ def _make_student_pdf(template_path: Path, output_path: Path, student: dict, gra
         else:
             baseline = None
         font_size = 9 if not is_khmer else 10
+        if branch_header_layout and is_khmer:
+            font_size = branch_header_layout.get("khmer_name_font_size", font_size)
         if is_khmer and grade == "K1" and not branch_header_layout:
             # The PL K1 label baseline is lower than the top-aligned HTML
             # baseline used for Khmer. Shift the name into the label row and
@@ -676,7 +700,7 @@ def generate_early_years_report_cards(upload, grade: str, academic_year: str, br
         template_path = Path(settings.BASE_DIR) / f"templates/early-years/{grade.lower()}/{template_name}"
         if not template_path.is_file():
             raise ProcessingError(f"The approved {grade} Term 1 report-card PDF is not configured.")
-        sections, placements = _pdf_layout(template_path, grade)
+        sections, placements = _pdf_layout(template_path, grade, preserve_template_columns=branch != "PL")
         missing = [subject for subject in SCORE_LAYOUTS[grade] if subject in SUBJECT_ALIASES and subject not in sections]
         if missing:
             raise ProcessingError(f"The {grade} report-card PDF is missing subject sections: {', '.join(missing)}.")
