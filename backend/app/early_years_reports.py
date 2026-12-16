@@ -159,6 +159,17 @@ BRANCH_HEADER_LAYOUTS = {
         "offsets": {"km_name": 5.1},
         "khmer_name_font_size": 9.42,
     },
+    "K3-a4": {
+        "fields": {
+            "km_year": (0, (72, 183, 190, 201)), "km_name": (0, (72, 199, 200, 218)), "km_id": (0, (72, 216, 160, 234)),
+            "year": (0, (350, 183, 480, 199)), "name": (0, (350, 200, 480, 215)), "id": (0, (350, 216, 480, 231)),
+            "grade": (0, (526, 183, 565, 199)), "group": (0, (526, 200, 565, 216)), "sex": (0, (526, 217, 565, 233)),
+        },
+        "baselines": {"km_year": 197.0, "km_name": 0, "km_id": 231.0, "year": 197.5, "name": 214.3, "id": 228.5, "grade": 197.5, "group": 214.3, "sex": 231.2},
+        "text_x": {"km_year": 74, "km_name": 74, "km_id": 74, "year": 351, "name": 350, "id": 350, "grade": 526, "group": 526, "sex": 526},
+        "offsets": {"km_name": 3.0},
+        "khmer_name_font_size": 8.46,
+    },
     "K3": {
         "fields": {
             "km_year": (0, (91, 171, 172, 195)), "km_name": (0, (91, 187, 180, 211)), "km_id": (0, (91, 204, 172, 229)),
@@ -304,9 +315,6 @@ def _pdf_layout(template_path: Path, grade: str, *, preserve_template_columns: b
     def position_for(page, page_no, word, column_bounds=None):
         rect = fitz.Rect(word[:4])
         if column_bounds:
-            # Use a full-column-sized box so wider values such as ``10.00``
-            # fit, but branch artwork may place its sample at a different
-            # horizontal center than PL. Keep that center for non-PL templates.
             box_width = column_bounds[1] - column_bounds[0]
             center = (word[0] + word[2]) / 2 if preserve_template_columns else sum(column_bounds) / 2
             rect.x0, rect.x1 = center - box_width / 2, center + box_width / 2
@@ -329,10 +337,79 @@ def _pdf_layout(template_path: Path, grade: str, *, preserve_template_columns: b
                 color = (((raw_color >> 16) & 255) / 255, ((raw_color >> 8) & 255) / 255, (raw_color & 255) / 255)
         return {"page": page_no, "rect": rect, "color": color}
 
+    def blank_cell(page, page_no, bounds, top, bottom):
+        left, right = bounds
+        rect = fitz.Rect(left, top + 1.0, right, bottom - 1.0)
+        return {
+            "page": page_no,
+            "rect": rect,
+            "color": _pdf_text_color(page, rect),
+            "baseline": (top + bottom) / 2 + 3.0,
+        }
+
+    def horizontal_edges(page, centers, lower, upper):
+        values = []
+        for drawing in page.get_drawings():
+            for item in drawing["items"]:
+                if item[0] == "re":
+                    rect = item[1]
+                    if any(rect.x0 - 1 <= center <= rect.x1 + 1 for center in centers):
+                        values.extend((rect.y0, rect.y1))
+                elif item[0] == "l":
+                    first, second = item[1], item[2]
+                    if abs(first.y - second.y) < 0.3 and any(
+                        min(first.x, second.x) - 1 <= center <= max(first.x, second.x) + 1
+                        for center in centers
+                    ):
+                        values.append(first.y)
+        groups = []
+        for value in sorted(value for value in values if lower <= value <= upper):
+            if not groups or value - groups[-1][-1] > 1.5:
+                groups.append([value])
+            else:
+                groups[-1].append(value)
+        return [sum(group) / len(group) for group in groups]
+
+    def blank_outcome_rows(page, page_no, score_x, letter_x, y_range, expected):
+        centers = [sum(letter_x) / 2]
+        if score_x:
+            centers.append(sum(score_x) / 2)
+        edges = horizontal_edges(page, centers, y_range[0] - 20, y_range[1] + 30)
+        header_bottom = y_range[0]
+        for word in page.get_text("words"):
+            for column in (score_x, letter_x):
+                if column and column[0] - 5 <= word[0] <= column[1] + 5 and y_range[0] - 25 <= word[1] <= y_range[1] + 10:
+                    if word[4].strip().casefold() in {"percent", "letter", "grade"}:
+                        header_bottom = max(header_bottom, word[3])
+        body_start = max(y_range[0], header_bottom + 1.0)
+        first_column_right = min(score_x[0] if score_x else letter_x[0], letter_x[0]) - 2
+        first_column_left = max(0, first_column_right - 160)
+        section_headers = (
+            "reading comprehension", "writing skills", "speaking and listening skills",
+            "pre-reading skills", "pre-writing skills",
+        )
+        rows = []
+        for top, bottom in zip(edges, edges[1:]):
+            midpoint = (top + bottom) / 2
+            if midpoint < body_start or midpoint > y_range[1] or not 18 <= bottom - top <= 90:
+                continue
+            clipped = fitz.Rect(first_column_left, top + 0.3, first_column_right, bottom - 0.3)
+            label = " ".join(word[4] for word in page.get_text("words", clip=clipped)).strip().casefold()
+            if "overall grade" in label or any(label.startswith(header) for header in section_headers):
+                continue
+            rows.append((top, bottom))
+        if len(rows) != expected:
+            return []
+        return [
+            (blank_cell(page, page_no, score_x, top, bottom) if score_x else None,
+             blank_cell(page, page_no, letter_x, top, bottom))
+            for top, bottom in rows
+        ]
+
     for subject, (page_no, score_x, letter_x, y_range) in PDF_REGIONS[grade].items():
         page = doc[page_no]
         words = page.get_text("words")
-        in_y = lambda w: y_range[0] <= w[1] <= y_range[1]
+        in_y = lambda word: y_range[0] <= word[1] <= y_range[1]
         scores = []
         letters = []
         for word in words:
@@ -341,42 +418,63 @@ def _pdf_layout(template_path: Path, grade: str, *, preserve_template_columns: b
                 scores.append(position_for(page, page_no, word, score_x))
             if in_y(word) and letter_x[0] <= word[0] <= letter_x[1] and token.upper() in {"A", "B", "C", "D", "E", "F", "I"}:
                 letters.append({**position_for(page, page_no, word, letter_x), "value": token.upper()})
-        scores.sort(key=lambda p: (p["rect"].y0, p["rect"].x0))
-        letters.sort(key=lambda p: (p["rect"].y0, p["rect"].x0))
+        scores.sort(key=lambda position: (position["rect"].y0, position["rect"].x0))
+        letters.sort(key=lambda position: (position["rect"].y0, position["rect"].x0))
         average = None
         average_letter = None
         if score_x:
-            overall_blocks = [fitz.Rect(b[:4]) for b in page.get_text("blocks") if "overall grade" in b[4].lower()]
+            overall_blocks = [fitz.Rect(block[:4]) for block in page.get_text("blocks") if "overall grade" in block[4].lower()]
             overall_blocks.sort(key=lambda block: abs(block.y0 - y_range[1]))
             for block in overall_blocks:
-                # The supplied K templates put the Overall Grade label on a
-                # different baseline from its number (often 8–15pt above it).
-                # Allow the full final-row height and match in the score lane.
                 if not (y_range[0] - 25 <= block.y0 <= y_range[1] + 40):
                     continue
                 in_left_lane = score_x[0] < page.rect.width / 2
                 values = [
-                    w for w in words
-                    if block.y0 - 24 <= w[1] <= block.y1 + 8
-                    and ((w[0] < page.rect.width / 2) == in_left_lane)
-                    and score_x[0] - 2 <= w[0] <= score_x[1] + 4
-                    and re.fullmatch(r"\d+\.\d+", w[4].strip())
+                    word for word in words
+                    if block.y0 - 24 <= word[1] <= block.y1 + 8
+                    and ((word[0] < page.rect.width / 2) == in_left_lane)
+                    and score_x[0] - 2 <= word[0] <= score_x[1] + 4
+                    and re.fullmatch(r"\d+\.\d+", word[4].strip())
                 ]
                 if values:
-                    candidate = min(values, key=lambda w: abs((w[1] + w[3]) / 2 - (block.y0 + block.y1) / 2))
+                    candidate = min(values, key=lambda word: abs((word[1] + word[3]) / 2 - (block.y0 + block.y1) / 2))
                     average = position_for(page, page_no, candidate, score_x)
-                    grade_words = [w for w in words if abs((w[1] + w[3]) / 2 - (candidate[1] + candidate[3]) / 2) <= 4 and letter_x[0] - 2 <= w[0] <= letter_x[1] + 4 and ((w[0] < page.rect.width / 2) == in_left_lane) and w[4].strip().upper() in {"A", "B", "C", "D", "E", "F", "I"}]
+                    grade_words = [
+                        word for word in words
+                        if abs((word[1] + word[3]) / 2 - (candidate[1] + candidate[3]) / 2) <= 4
+                        and letter_x[0] - 2 <= word[0] <= letter_x[1] + 4
+                        and ((word[0] < page.rect.width / 2) == in_left_lane)
+                        and word[4].strip().upper() in {"A", "B", "C", "D", "E", "F", "I"}
+                    ]
                     if grade_words:
-                        grade_word = min(grade_words, key=lambda w: abs(w[0] - (letter_x[0] + letter_x[1]) / 2))
+                        grade_word = min(grade_words, key=lambda word: abs(word[0] - sum(letter_x) / 2))
                         average_letter = position_for(page, page_no, grade_word, letter_x)
                     break
             if average:
-                scores = [box for box in scores if abs(box["rect"].y0 - average["rect"].y0) > 3]
-                letters = [box for box in letters if abs(box["rect"].y0 - average["rect"].y0) > 3]
+                scores = [position for position in scores if abs(position["rect"].y0 - average["rect"].y0) > 3]
+                letters = [position for position in letters if abs(position["rect"].y0 - average["rect"].y0) > 3]
+
+        expected = 5 if subject == "Personal Care" else len(SCORE_LAYOUTS[grade].get(subject, ()))
+        if expected and (not scores if score_x else not letters):
+            blank_rows = blank_outcome_rows(page, page_no, score_x, letter_x, y_range, expected)
+            if len(blank_rows) == expected:
+                if score_x:
+                    scores = [score for score, _ in blank_rows]
+                letters = [letter for _, letter in blank_rows]
+        if score_x and average is None:
+            in_left_lane = score_x[0] < page.rect.width / 2
+            average_labels = [
+                fitz.Rect(rect) for rect in page.search_for("Overall Grade")
+                if y_range[0] - 25 <= rect.y0 <= y_range[1] + 40
+                and ((rect.x0 < page.rect.width / 2) == in_left_lane)
+            ]
+            if average_labels:
+                label = min(average_labels, key=lambda rect: abs(rect.y0 - y_range[1]))
+                average = blank_cell(page, page_no, score_x, label.y0 - 1.0, label.y1 + 1.0)
+                average_letter = blank_cell(page, page_no, letter_x, label.y0 - 1.0, label.y1 + 1.0)
         placements[subject] = {"scores": scores, "letters": letters, "average": average, "average_letter": average_letter}
     doc.close()
     return sections, placements
-
 
 def _insert_text(page, rect, text, *, font="cardserif", fontfile=None, size=9, align=0, color=(0, 0, 0), archive=None, khmer=False, khmer_css="", baseline=None):
     import fitz
@@ -385,7 +483,12 @@ def _insert_text(page, rect, text, *, font="cardserif", fontfile=None, size=9, a
     box = fitz.Rect(rect)
     if khmer and archive:
         from html import escape
-        css = khmer_css + f"html,body,div{{margin:0;padding:0;font-family:KhmerCard;font-size:{size}pt;line-height:1.1;white-space:nowrap;color:#000;}}"
+        # Khmer vowel and diacritic marks can extend above the nominal glyph
+        # line. Give the HTML box extra headroom while keeping the visible text
+        # at the same vertical position, so marks do not get clipped at the
+        # top edge of the student-name field.
+        box.y0 -= 3.0
+        css = khmer_css + f"html,body,div{{margin:0;padding:0;font-family:KhmerCard;font-size:{size}pt;line-height:1.1;white-space:nowrap;color:#000;}}div{{padding-top:3pt;}}"
         page.insert_htmlbox(box, f"<div>{escape(str(text))}</div>", css=css, archive=archive, scale_low=0.7, overlay=True)
         return
     if fontfile:
@@ -420,7 +523,7 @@ def _replace_cell(page, position, value, *, letter=False, font_name="cardserif",
         text = f"{float(value):.2f}" if number_format == "2f" else f"{float(value):g}"
     else:
         text = str(value)
-    _insert_text(page, rect, text, font=font_name, fontfile=font_path, size=max(7, min(10, rect.height * 0.9)), align=1, color=color, archive=archive, khmer=khmer, baseline=rect.y1 - 1.2 + baseline_offset)
+    _insert_text(page, rect, text, font=font_name, fontfile=font_path, size=max(7, min(10, rect.height * 0.9)), align=1, color=color, archive=archive, khmer=khmer, baseline=position.get("baseline", rect.y1 - 1.2) + baseline_offset)
 
 
 def _pdf_text_color(page, rect):
@@ -447,6 +550,54 @@ def _make_student_pdf(template_path: Path, output_path: Path, student: dict, gra
     import fitz
     document = fitz.open(template_path)
     font_archive, font_css, khmer_font, latin_font, latin_bold_font = pdf_report_font_archive()
+
+    def blank_value_cell(page, label_rect):
+        """Find the empty value cell to the right of a printed row label."""
+        center_y = (label_rect.y0 + label_rect.y1) / 2
+        x_edges = []
+        for drawing in page.get_drawings():
+            for item in drawing["items"]:
+                if item[0] == "re":
+                    rect = item[1]
+                    if rect.y0 - 1 <= center_y <= rect.y1 + 1:
+                        x_edges.extend((rect.x0, rect.x1))
+                elif item[0] == "l":
+                    first, second = item[1], item[2]
+                    if abs(first.x - second.x) < 0.3 and min(first.y, second.y) - 1 <= center_y <= max(first.y, second.y) + 1:
+                        x_edges.append(first.x)
+        grouped_x = []
+        for value in sorted(value for value in x_edges if value > label_rect.x1 + 4):
+            if not grouped_x or value - grouped_x[-1][-1] > 2.0:
+                grouped_x.append([value])
+            else:
+                grouped_x[-1].append(value)
+        edges_x = [sum(group) / len(group) for group in grouped_x]
+        if len(edges_x) < 2:
+            return None
+        left, right = edges_x[0], edges_x[1]
+        if not 12 <= right - left <= 180:
+            return None
+        center_x = (left + right) / 2
+        y_edges = []
+        for drawing in page.get_drawings():
+            for item in drawing["items"]:
+                if item[0] == "re":
+                    rect = item[1]
+                    if rect.x0 - 1 <= center_x <= rect.x1 + 1:
+                        y_edges.extend((rect.y0, rect.y1))
+                elif item[0] == "l":
+                    first, second = item[1], item[2]
+                    if abs(first.y - second.y) < 0.3 and min(first.x, second.x) - 1 <= center_x <= max(first.x, second.x) + 1:
+                        y_edges.append(first.y)
+        y_edges = sorted(set(round(value, 1) for value in y_edges if label_rect.y0 - 14 <= value <= label_rect.y1 + 14))
+        top_edges = [value for value in y_edges if value <= center_y]
+        bottom_edges = [value for value in y_edges if value >= center_y]
+        top = max(top_edges) if top_edges else label_rect.y0 - 1
+        bottom = min(bottom_edges) if bottom_edges else label_rect.y1 + 1
+        rect = fitz.Rect(left + 1, top + 1, right - 1, bottom - 1)
+        return {"page": page.number, "rect": rect, "color": _pdf_text_color(page, rect), "baseline": (top + bottom) / 2 + 3.0}
+
+
     # Set the most visible content first: values are put in the original cell
     # boxes measured from the approved PDF template.
     for subject, subject_positions in placements.items():
@@ -509,6 +660,35 @@ def _make_student_pdf(template_path: Path, output_path: Path, student: dict, gra
             words = [w for w in page.get_text("words") if w[5] == block[5] and block[0] - 2 <= w[0] <= block[2] + 2]
             candidates = [w for w in words if re.fullmatch(r"(?:\d+(?:\.\d+)?%?|[A-FI])", w[4].strip(), re.IGNORECASE)]
             if not candidates:
+                if values[0] in (None, ""):
+                    continue
+                blank_cell = None
+                if "Total School Days" in line:
+                    blank_cell = next((blank_value_cell(page, rect) for rect in page.search_for("Total School Days") if blank_value_cell(page, rect)), None)
+                elif "Excused Absences" in line:
+                    blank_cell = next((blank_value_cell(page, rect) for rect in page.search_for("Excused Absences") if blank_value_cell(page, rect)), None)
+                elif "Unexcused Absence" in line:
+                    blank_cell = next((blank_value_cell(page, rect) for rect in page.search_for("Unexcused Absence") if blank_value_cell(page, rect)), None)
+                elif "Times Tardy" in line:
+                    blank_cell = next((blank_value_cell(page, rect) for rect in page.search_for("Times Tardy") if blank_value_cell(page, rect)), None)
+                elif "Overall Presence" in line:
+                    blank_cell = next((blank_value_cell(page, rect) for rect in page.search_for("Overall Presence") if blank_value_cell(page, rect)), None)
+                elif "Overall Average" in line:
+                    blank_cell = next((blank_value_cell(page, rect) for rect in page.search_for("Overall Average") if blank_value_cell(page, rect)), None)
+                elif "Letter Grade" in line and "% Grade" not in line:
+                    average_labels = page.search_for("Overall Average")
+                    grade_labels = page.search_for("Letter Grade")
+                    if average_labels and grade_labels:
+                        average_label = min(average_labels, key=lambda rect: rect.y0)
+                        related = [rect for rect in grade_labels if average_label.y1 < rect.y0 < average_label.y1 + 40 and abs(rect.x0 - average_label.x0) < 30]
+                        if related:
+                            blank_cell = blank_value_cell(page, min(related, key=lambda rect: rect.y0))
+                if blank_cell:
+                    is_attendance_count = any(label in line for label in (
+                        "Total School Days", "Excused Absences", "Unexcused Absence", "Times Tardy",
+                    ))
+                    _replace_cell(page, blank_cell, values[0], font_path=latin_font,
+                                  number_format="g" if is_attendance_count else "2f")
                 continue
             target = candidates[-1]
             value_rect = fitz.Rect(target[:4])
@@ -611,7 +791,7 @@ def _make_student_pdf(template_path: Path, output_path: Path, student: dict, gra
     branch_header_layout = None
     if branch != "PL":
         layout_key = grade
-        if document[0].rect.height > 800 and grade in {"K1", "K2"}:
+        if document[0].rect.height > 800 and grade in {"K1", "K2", "K3"}:
             layout_key = f"{grade}-a4"
         elif grade == "K2":
             layout_key = "K2-letter"
